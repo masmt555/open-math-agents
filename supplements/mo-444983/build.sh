@@ -10,7 +10,7 @@ deps=$(lake env printenv LEAN_PATH)
 compiler=$(lake env which lean)
 export LEAN_PATH="$out:$deps"
 "$compiler" -R "$out" -o "$out/OMAStatements/S_mo_444983.olean" "$out/OMAStatements/S_mo_444983.lean"
-for module in Diagram Walk Algebra Corners Truncate Incidence Height PolynomialBridge Scalar Rect Notched Hook Families TwoNumbers TwoShape TwoResult CornerProfile Staircase TwoCounts
+for module in Diagram Walk Algebra Corners Truncate Incidence Height PolynomialBridge Scalar Rect Notched Hook Families TwoNumbers TwoShape TwoResult CornerProfile Staircase TwoCounts TerminalShape HookRecognition FiveCell
 do
     "$compiler" -j 1 -R "$src" -o "$out/$module.olean" "$src/$module.lean"
 done

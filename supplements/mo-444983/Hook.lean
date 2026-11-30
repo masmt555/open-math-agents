@@ -7,7 +7,7 @@ open scoped Classical
 /-- A hook with a boxes to the right and b boxes below the common corner. -/
 def hook (a b : ℕ) : YoungDiagram := rect 1 (a+1) ⊔ rect (b+1) 1
 
-private theorem hook_mem {a b i j : ℕ} :
+theorem hook_mem {a b i j : ℕ} :
     (i,j)∈hook a b ↔ (i=0 ∧ j≤a) ∨ (j=0 ∧ i≤b) := by
   simp only [hook,YoungDiagram.mem_sup,rect_mem]
   omega
@@ -167,6 +167,18 @@ theorem hook_reconstruct (a b c d : ℕ)
       rw [prof,ha] at hb;omega
   simp only [hook_card] at area
   omega
+
+theorem hook_horizontal_step (a k : ℕ) :
+    walks down (k+1) (hook (a+1) 0)=walks down k (hook a 0) := by
+  have sub := chop_a a 0
+  rw [horizontal,down_rectangle 1 (a+1+1) (by omega) (by omega),mem_singleton] at sub
+  rw [horizontal,walks,down_rectangle 1 (a+1+1) (by omega) (by omega),sum_singleton,sub]
+
+theorem hook_vertical_step (b k : ℕ) :
+    walks down (k+1) (hook 0 (b+1))=walks down k (hook 0 b) := by
+  have sub := chop_b 0 b
+  rw [vertical,down_rectangle (b+1+1) 1 (by omega) (by omega),mem_singleton] at sub
+  rw [vertical,walks,down_rectangle (b+1+1) 1 (by omega) (by omega),sum_singleton,sub]
 
 end
 end Young444983
