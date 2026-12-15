@@ -1,360 +1,118 @@
 import OMAReductions.R_Erdos470_erdos_470_variants_odd_weird_10_pow_21_R1_H1_R2_H4_R1
-import Mathlib
 
-/-!
+/-
 # The ten-prime case of the odd weird number search
 
-Wenjie Fang proved the finite bound in arXiv:2207.12906. This file treats
-primitive abundant multiples of three below 10^21 with ten distinct prime factors.
-The large-excess search uses the general proof by apullin, PR 139751,
-with new certificates for the ten-prime case and the threshold 80.
-The ordered prime enumeration is adapted from PieLord757, PR 132374.
-Both are used under the repository's Apache-2.0 license.
+Wenjie Fang proved the finite bound in arXiv:2207.12906. Here n is an odd
+abundant multiple of three below 10^21 with ten distinct prime factors.
+Every proper divisor is deficient. We prove n is pseudoperfect.
 
-For the remaining small excess E, write the number as b*m along its prime
-factorization. The divisor sum of b divides 2*b*m+E. We compare the resulting
-residue class of m with lower and upper bounds and test the other excesses
-as subset sums of divisors. The presence of at least two primes to exponent one follows from
-primitivity and a primorial bound. We test all twenty possible low excesses.
-The certificates check in Lean's kernel.
+Write E = σ(n) - 2n. It is enough to remove distinct proper divisors
+summing to E. For E ≥ 80 the proof uses the large-excess argument of
+apullin (PR 139751) with certificates for this threshold and support size.
+The ordered factor enumeration and subset sums build on PieLord757
+(PR 132374). Both contributions are used under Apache-2.0.
 
-Contributor masmt555. Agent codex. Model gpt-6.2-astra.
+At least two primes have exponent one, so E is 2 modulo 4.
+The twenty possible excesses below 80 are 2, 6, ..., 78. Split n = b*m
+at a prime-power boundary. Since σ(b) divides 2*b*m+E, two Euclidean
+remainders can rule out a whole interval of m. Otherwise we check
+residue classes, subset sums of divisors of b, and necessary conditions
+for (m, σ(m)) modulo 9 and 16. If a prime q divides m exactly once,
+then q+1 divides σ(m).
+For one last prime, a linear equation or the bound at exponent two
+suffices to discard most branches. All exclusions and all finite
+certificates used by the final theorem are checked in Lean.
+
+Original contribution by masmt555 (codex, gpt-6.2-astra).
+Revision of PR 148245 prepared locally with Codex.
 -/
 
 section
-open Finset ArithmeticFunction
-
-namespace OMA.WeirdTen
-
-private def initialOddPrimes (k : ℕ) : Finset ℕ :=
-  (range (k+1)).filter fun p => p.Prime ∧ p % 2 = 1
-
-private theorem primorial_floor {k : ℕ} (hk : 0 < k) (t : Finset ℕ)
-    (h : ∀ p ∈ t, p.Prime ∧ p % 2 = 1)
-    (hc : (initialOddPrimes k).card ≤ t.card) :
-    (initialOddPrimes k).prod id ≤ t.prod id := by
-  let s := initialOddPrimes k
-  have small : ∀ p ∈ s \ t, p ≤ k := by
-    intro p hp
-    exact Nat.le_of_lt_succ (mem_range.mp (mem_filter.mp (mem_sdiff.mp hp).1).1)
-  have large : ∀ p ∈ t \ s, k ≤ p := by
-    intro p hp
-    obtain ⟨pt, ps⟩ := mem_sdiff.mp hp
-    by_contra! short
-    exact ps (mem_filter.mpr ⟨mem_range.mpr (by omega),h p pt⟩)
-  have sizes : (s \ t).card ≤ (t \ s).card := by
-    have h1 := card_sdiff_add_card_inter s t
-    have h2 := card_sdiff_add_card_inter t s
-    rw [inter_comm t s] at h2
-    change s.card ≤ t.card at hc
-    omega
-  have hdiff := ((s \ t).prod_le_pow_card id k small).trans
-    ((Nat.pow_le_pow_right hk sizes).trans ((t \ s).pow_card_le_prod id k large))
-  change s.prod id ≤ t.prod id
-  rw [← prod_inter_mul_prod_sdiff s t id, ← prod_inter_mul_prod_sdiff t s id,
-    inter_comm t s]
-  exact Nat.mul_le_mul_left _ hdiff
-
-theorem two_single_factors {n : ℕ} (hn : n < 10^21) (ho : Odd n)
-    (hc : n.primeFactors.card = 10)
-    (primitive : ∀ d ∈ n.properDivisors, d.Deficient) :
-    2 ≤ (n.primeFactors.filter fun p => n.factorization p = 1).card := by
-  let t := n.primeFactors.filter fun p => n.factorization p ≠ 1
-  have fact (p : ℕ) (hp : p ∈ n.primeFactors) : 0 < n.factorization p :=
-    (Nat.prime_of_mem_primeFactors hp).factorization_pos_of_dvd ho.pos.ne'
-      (Nat.dvd_of_mem_primeFactors hp)
-  have elig (p : ℕ) (hp : p ∈ n.primeFactors) : p.Prime ∧ p % 2 = 1 :=
-    ⟨Nat.prime_of_mem_primeFactors hp,Nat.odd_iff.mp (ho.of_dvd_nat (Nat.dvd_of_mem_primeFactors hp))⟩
-  by_contra! hfew
-  have htc : 9 ≤ t.card := by
-    have hpart := card_filter_add_card_filter_not (s := n.primeFactors)
-      (fun p => n.factorization p = 1)
-    have hpart' : (n.primeFactors.filter fun p => n.factorization p = 1).card + t.card =
-        n.primeFactors.card := by simpa [t, ne_eq] using hpart
-    omega
-  have hpows : n.primeFactors.prod id * t.prod id ≤ n := by
-    apply le_trans _ (Nat.prod_primeFactors_pow_factorization ho.pos.ne').ge
-    change _ * (n.primeFactors.filter fun p => n.factorization p ≠ 1).prod id ≤ _
-    rw [prod_filter, ← prod_mul_distrib]
-    apply prod_le_prod'
-    intro p hp
-    have hpos := (elig p hp).1.pos
-    have he := fact p hp
-    change p * (if n.factorization p ≠ 1 then p else 1) ≤ p ^ n.factorization p
-    split_ifs with h
-    · rw [← pow_two]
-      exact Nat.pow_le_pow_right hpos (by omega)
-    · simp_all
-
-  have hmem (q : ℕ) (hq : q.Prime ∧ q % 2 = 1) (hle : q ≤ 13) : q ∈ n.primeFactors := by
-    by_contra hmiss
-    have hmt : q ∉ t := fun h => hmiss (mem_filter.mp h).1
-    have ext (F : Finset ℕ) (hF : ∀ p ∈ F, p.Prime ∧ p % 2 = 1) :
-        ∀ p ∈ insert q F, p.Prime ∧ p % 2 = 1 := by
-      intro p hp
-      rcases mem_insert.mp hp with rfl | hp
-      · exact hq
-      · exact hF p hp
-    have h10 := primorial_floor (k := 31) (by decide) (insert q t)
-      (ext t (fun p hp => elig p (mem_filter.mp hp).1))
-      (by rw [card_insert_of_notMem hmt, show (initialOddPrimes 31).card = 10 by decide]; omega)
-    have h11 := primorial_floor (k := 37) (by decide) (insert q n.primeFactors)
-      (ext n.primeFactors elig) (by rw [card_insert_of_notMem hmiss, hc]; decide)
-    rw [prod_insert hmt] at h10
-    rw [prod_insert hmiss] at h11
-    have joint := Nat.mul_le_mul h11 h10
-    change _ ≤ q * n.primeFactors.prod id * (q * t.prod id) at joint
-    rw [show q * n.primeFactors.prod id * (q * t.prod id) =
-      q*q*(n.primeFactors.prod id*t.prod id) by ring] at joint
-    have bound := joint.trans (Nat.mul_le_mul (Nat.mul_le_mul hle hle) hpows)
-    have cap : 13*13*10^21 ≤ (initialOddPrimes 37).prod id * (initialOddPrimes 31).prod id := by decide +kernel
-    omega
-  have hd (q : ℕ) (hq : q.Prime ∧ q % 2 = 1) (hle : q ≤ 13) : q ∣ n :=
-    Nat.dvd_of_mem_primeFactors (hmem q hq hle)
-  have d15 : 3*5 ∣ n := (by decide : Nat.Coprime 3 5).mul_dvd_of_dvd_of_dvd (hd 3 (by decide) (by decide)) (hd 5 (by decide) (by decide))
-  have d105 : 15*7 ∣ n := (by decide : Nat.Coprime 15 7).mul_dvd_of_dvd_of_dvd d15 (hd 7 (by decide) (by decide))
-  have d1155 : 105*11 ∣ n := (by decide : Nat.Coprime 105 11).mul_dvd_of_dvd_of_dvd d105 (hd 11 (by decide) (by decide))
-  have d15015 : 1155*13 ∣ n := (by decide : Nat.Coprime 1155 13).mul_dvd_of_dvd_of_dvd d1155 (hd 13 (by decide) (by decide))
-  have h11 := primorial_floor (k := 31) (by decide) n.primeFactors elig (by rw [hc]; decide)
-  have prodpos : 0 < t.prod id := Finset.prod_pos (fun p hp => (elig p (mem_filter.mp hp).1).1.pos)
-  have hn' := (Nat.le_mul_of_pos_right (n.primeFactors.prod id) prodpos).trans hpows
-  have floor : 15015 < (initialOddPrimes 31).prod id := by decide +kernel
-  have hdef := primitive 15015 (Nat.mem_properDivisors.mpr ⟨d15015,floor.trans_le (h11.trans hn')⟩)
-  exact (by decide +kernel : ¬ Nat.Deficient 15015) hdef
-
-theorem four_dvd_sigma_of_ten {n : ℕ} (hn : n < 10^21) (ho : Odd n)
-    (hc : n.primeFactors.card = 10)
-    (primitive : ∀ d ∈ n.properDivisors, d.Deficient) : 4 ∣ sigma 1 n := by
-  let s := n.primeFactors.filter fun p => n.factorization p = 1
-  have h8 : 4 ∣ 2^s.card := Nat.pow_dvd_pow 2 (two_single_factors hn ho hc primitive)
-  rw [sigma_eq_prod_primeFactors_sum_range_factorization_pow_mul ho.pos.ne']
-  apply h8.trans
-  change 2 ^ (n.primeFactors.filter fun p => n.factorization p = 1).card ∣ _
-  rw [← prod_const (s := n.primeFactors.filter fun p => n.factorization p = 1) 2, prod_filter]
-  apply prod_dvd_prod_of_dvd
-  intro p hp
-  split_ifs with he
-  · rw [he]
-    have h := Nat.odd_iff.mp (ho.of_dvd_nat (Nat.dvd_of_mem_primeFactors hp))
-    simp [Finset.sum_range_succ]
-    omega
-  · exact one_dvd _
-
-/-- For an abundant odd integer in this range the excess of the proper divisor sum is 2 mod 4. -/
-theorem excess_mod_four_of_ten {n : ℕ} (hn : n < 10^21) (ho : Odd n)
-    (hc : n.primeFactors.card = 10)
-    (primitive : ∀ d ∈ n.properDivisors, d.Deficient) (ha : n.Abundant) :
-    (n.properDivisors.sum id - n) % 4 = 2 := by
-  obtain ⟨s, hs⟩ := four_dvd_sigma_of_ten hn ho hc primitive
-  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self] at hs
-  change n.properDivisors.sum id + n = 4 * s at hs
-  change n < n.properDivisors.sum id at ha
-  have hodd := Nat.odd_iff.mp ho
-  omega
-
-end OMA.WeirdTen
-end
-
-section
-namespace OMA.WeirdEleven.Replay
-
-structure Low where
-  ds : List ℕ
-  bits : ℕ
-
-namespace Low
-
-def initial : Low := ⟨[1], 3⟩
-
-def addOne (state : Low) (d : ℕ) : Low :=
-  if d ≤ 390 then ⟨d :: state.ds, (state.bits ||| (state.bits <<< d)) % 2^391⟩ else state
-
-def addLayer (z : ℕ) (base state : Low) : Low :=
-  base.ds.foldl (fun acc d => addOne acc (d*z)) state
-
-def stages (p : ℕ) (base : Low) : ℕ → Low
-  | 0 => base
-  | e+1 => addLayer (p^(e+1)) base (stages p base e)
-
-def extend (p e : ℕ) (base : Low) : Low :=
-  if 390 < p then base else stages p base e
-
-end Low
-end OMA.WeirdEleven.Replay
-end
-
-section
-/-
-A bit at position z on a prefix records a sum of distinct small divisors.
-The shift-and-union argument and complement-of-excess observation also appear
-in open-math-agents PR #132374, in particular in lowSubsetBits_sound and
-pseudoOfExcessCover. Here the state can be updated as prime factors are added.
--/
+/- Restrictions on the last prime power of a primitive abundant integer.
+The divisor sum of the earlier factors determines the only possible prime
+when its exponent is greater than one. -/
 
 open ArithmeticFunction Finset
 
 namespace OMA.WeirdEleven
 
-def BitsSound (ds : List ℕ) (bits : ℕ) : Prop :=
-  ∀ z : ℕ, bits.testBit z = true → ∃ s ⊆ ds.toFinset, s.sum id = z
+private theorem geom_bound (s d q : ℕ) (h : s + d ≤ q * d) (a : ℕ) :
+    s * (∑ i ∈ range (a + 1), q ^ i) + d ≤ (s + d) * q ^ a := by
+  induction a with
+  | zero => simp
+  | succ a ih =>
+    rw [geom_sum_succ (n := a+1), pow_succ' q a]
+    calc
+      s * (q * (∑ i ∈ range (a+1), q^i) + 1) + d =
+          q * (s * (∑ i ∈ range (a+1), q^i)) + (s + d) := by ring
+      _ ≤ q * (s * (∑ i ∈ range (a+1), q^i)) + q * d := Nat.add_le_add_left h _
+      _ = q * (s * (∑ i ∈ range (a+1), q^i) + d) := by ring
+      _ ≤ q * ((s+d) * q^a) := Nat.mul_le_mul_left q ih
+      _ = (s+d) * (q * q^a) := by ring
 
-def addDivisor (bits d : ℕ) : ℕ := (bits ||| (bits <<< d)) % 2^391
+private theorem sigma_eq (n : ℕ) : sigma 1 n = n.properDivisors.sum id + n := by
+  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self]
+  rfl
 
-theorem bitsSound_step_raw {ds : List ℕ} {bits d : ℕ}
-    (h : BitsSound ds bits) (fresh : d ∉ ds) :
-    BitsSound (d :: ds) (bits ||| (bits <<< d)) := by
-  intro z hz
-  simp only [Nat.testBit_or, Nat.testBit_shiftLeft, Bool.or_eq_true,
-    Bool.and_eq_true, decide_eq_true_eq] at hz
-  rcases hz with old | ⟨dz, old⟩
-  · obtain ⟨s, hs, sum⟩ := h z old
-    exact ⟨s, hs.trans (by simp), sum⟩
-  · obtain ⟨s, hs, sum⟩ := h (z-d) old
-    have nd : d ∉ s := fun hd => fresh (List.mem_toFinset.mp (hs hd))
-    refine ⟨insert d s, by simpa using Finset.insert_subset_insert d hs, ?_⟩
-    rw [Finset.sum_insert nd, id_eq, sum]
+private theorem sigma_prime_mul (b q : ℕ) (hp : q.Prime) (hc : b.Coprime q) :
+    sigma 1 (b*q) = sigma 1 b * (q + 1) := by
+  rw [isMultiplicative_sigma.map_mul_of_coprime hc]
+  have h := sigma_one_apply_prime_pow (i := 1) hp
+  simpa [Finset.sum_range_succ, Nat.add_comm] using congrArg (sigma 1 b * ·) h
+
+/-- If both b and b*q are deficient and b*q^a is abundant, q is determined
+by b, independent of the exponent. For a primitive abundant number and a≥2
+the two deficiency hypotheses hold automatically. -/
+theorem last_prime_of_deficient_prefix {b q a : ℕ} (hp : q.Prime) (hc : b.Coprime q)
+    (hb : b.Deficient) (hbq : (b*q).Deficient) (ha : (b*q^a).Abundant) :
+    q = sigma 1 b / (2*b - sigma 1 b) + 1 := by
+  let s := sigma 1 b
+  let d := 2*b - s
+  have hs : s < 2*b := by
+    dsimp [s]
+    rw [sigma_eq]
+    change b.properDivisors.sum id < b at hb
     omega
-
-theorem bitsSound_step {ds : List ℕ} {bits d : ℕ}
-    (h : BitsSound ds bits) (fresh : d ∉ ds) :
-    BitsSound (d::ds) (addDivisor bits d) := by
-  intro z hz
-  simp only [addDivisor, Nat.testBit_mod_two_pow, Bool.and_eq_true] at hz
-  exact bitsSound_step_raw h fresh z hz.2
-
-theorem bitsSound_empty : BitsSound [] 1 := by
-  intro z hz
-  have eq := Nat.testBit_one_eq_true_iff_self_eq_zero.mp hz
-  exact ⟨∅, Finset.empty_subset _, by simp [eq]⟩
-
-theorem bitsSound_one : BitsSound [1] 3 := by
-  have h := bitsSound_step (d:=1) bitsSound_empty (by simp)
-  have hv : addDivisor 1 1 = 3 := by decide +kernel
-  simpa only [hv] using h
-
-theorem bitsSound_congr {D D' : List ℕ} {bits : ℕ} (eq : D.toFinset = D'.toFinset)
-    (h : BitsSound D bits) : BitsSound D' bits := by
-  simpa only [BitsSound, eq] using h
-
-private theorem pseudo_of_excess_subset {n E : ℕ} {s : Finset ℕ} (hn : 0<n)
-    (hsub : s ⊆ n.properDivisors) (sum : s.sum id = E)
-    (hsig : sigma 1 n = 2*n+E) : n.Pseudoperfect := by
-  refine ⟨hn, n.properDivisors \ s, Finset.sdiff_subset, ?_⟩
-  have hcomp := Finset.sum_sdiff hsub (f:=id)
-  rw [sum] at hcomp
-  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self] at hsig
-  simp only [id_eq] at hcomp
+  have hd : 0 < d := by dsimp [d]; omega
+  have hsd : s+d = 2*b := by dsimp [d]; omega
+  have hlow : s < q*d := by
+    have h' := sigma_eq (b*q)
+    rw [sigma_prime_mul b q hp hc] at h'
+    change (b*q).properDivisors.sum id < b*q at hbq
+    change s * (q+1) = _ at h'
+    have lt : s*(q+1) < 2*(b*q) := by omega
+    nlinarith only [lt, congrArg (· * q) hsd]
+  have hhigh : q*d < s+d := by
+    by_contra! h
+    have bound := geom_bound s d q h a
+    have eq := sigma_eq (b*q^a)
+    rw [isMultiplicative_sigma.map_mul_of_coprime (hc.pow_right a),
+      sigma_one_apply_prime_pow hp] at eq
+    change s * _ = _ at eq
+    change b*q^a < (b*q^a).properDivisors.sum id at ha
+    rw [hsd] at bound
+    nlinarith only [eq, ha, bound, hd]
+  have lo : s/d < q := (Nat.div_lt_iff_lt_mul hd).2 hlow
+  have qp := hp.pos
+  have hi : q-1 ≤ s/d := (Nat.le_div_iff_mul_le hd).2 (by
+    rw [Nat.sub_mul, one_mul]
+    omega)
+  change q = s/d + 1
   omega
 
-/-- Enough when the prefix is the full integer: each used divisor is at most its total E. -/
-theorem bitsSound_pseudo_of_excess_lt {ds : List ℕ} {bits b n E : ℕ}
-    (sound : BitsSound ds bits) (divs : ∀ d ∈ ds, d ∣ b)
-    (bn : b ∣ n) (lt : E < n)
-    (hsig : sigma 1 n = 2*n + E) (test : bits.testBit E = true) : n.Pseudoperfect := by
-  obtain ⟨s, hs, sum⟩ := sound E test
-  have hsub : s ⊆ n.properDivisors := by
-    intro d hd
-    have le : d ≤ s.sum id := Finset.single_le_sum (fun j _ => Nat.zero_le (id j)) hd
-    exact Nat.mem_properDivisors.mpr
-      ⟨(divs d (List.mem_toFinset.mp (hs hd))).trans bn, (sum ▸ le).trans_lt lt⟩
-  exact pseudo_of_excess_subset (by omega) hsub sum hsig
+/-- For the last prime to exponent one, the excess and q satisfy an exact
+linear equation. Thus each exceptional excess gives at most one prime. -/
+theorem simple_last_equation {b q E : ℕ} (hp : q.Prime) (hc : b.Coprime q)
+    (hb : b.Deficient) (he : sigma 1 (b*q) = 2*(b*q) + E) :
+    E + (2*b - sigma 1 b)*q = sigma 1 b := by
+  have hb' := sigma_eq b
+  change b.properDivisors.sum id < b at hb
+  have h : sigma 1 b + (2*b - sigma 1 b) = 2*b := by omega
+  rw [sigma_prime_mul b q hp hc] at he
+  nlinarith only [he, congrArg (· * q) h]
 
-theorem bitsSound_pseudo {ds : List ℕ} {bits b n E : ℕ}
-    (sound : BitsSound ds bits) (divs : ∀ d ∈ ds, d ∣ b)
-    (hb : 0 < b) (bn : b ∣ n) (lt : b < n)
-    (hsig : sigma 1 n = 2*n + E) (test : bits.testBit E = true) : n.Pseudoperfect := by
-  obtain ⟨s, hs, sum⟩ := sound E test
-  have hsub : s ⊆ n.properDivisors := by
-    intro d hd
-    have hd' := divs d (List.mem_toFinset.mp (hs hd))
-    exact Nat.mem_properDivisors.mpr ⟨hd'.trans bn, (Nat.le_of_dvd hb hd').trans_lt lt⟩
-  exact pseudo_of_excess_subset (by omega) hsub sum hsig
-
-/-- Consecutive prime-power layers have disjoint divisor lists. -/
-theorem next_layer_not_dvd {p b d a : ℕ} (hp : 0 < p) (unit : ¬ p ∣ b) :
-    ¬ d * p^(a+1) ∣ b * p^a := by
-  intro h
-  have hpow : p^(a+1) ∣ b * p^a := (dvd_mul_left _ _).trans h
-  rw [pow_succ'] at hpow
-  exact unit (Nat.dvd_of_mul_dvd_mul_right (Nat.pow_pos hp) hpow)
 end OMA.WeirdEleven
-end
-
-section
-/- The small-divisor state remains sound while the factors of the prefix grow. -/
-namespace OMA.WeirdEleven.Replay.Low
-
-def Valid (b : ℕ) (s : Replay.Low) : Prop :=
-  BitsSound s.ds s.bits ∧ s.ds.Nodup ∧ ∀ d ∈ s.ds, d ∣ b
-
-theorem valid_initial : Valid 1 initial := by
-  refine ⟨bitsSound_one, by simp [initial], ?_⟩
-  simp [initial]
-
-theorem Valid.mono {b c : ℕ} {s : Replay.Low} (h : Valid b s) (bc : b ∣ c) :
-    Valid c s := ⟨h.1, h.2.1, fun d hd => (h.2.2 d hd).trans bc⟩
-
-private theorem valid_add {b d : ℕ} {s : Replay.Low} (h : Valid b s)
-    (fresh : d ∉ s.ds) (hd : d ∣ b) : Valid b (addOne s d) := by
-  unfold addOne
-  split
-  · exact ⟨bitsSound_step h.1 fresh, List.nodup_cons.mpr ⟨fresh,h.2.1⟩,
-      fun j hj => (List.mem_cons.mp hj).elim (fun eq => eq ▸ hd) (h.2.2 j)⟩
-  · exact h
-
-private theorem valid_fold {b z : ℕ} (hz : 0 < z) (src : List ℕ) (state : Replay.Low)
-    (h : Valid b state) (nd : src.Nodup)
-    (fresh : ∀ d ∈ src, d*z ∉ state.ds)
-    (div : ∀ d ∈ src, d*z ∣ b) :
-    Valid b (src.foldl (fun acc d => addOne acc (d*z)) state) := by
-  induction src generalizing state with
-  | nil => exact h
-  | cons d ds ih =>
-    obtain ⟨dnot,dsnd⟩ := List.nodup_cons.mp nd
-    apply ih (addOne state (d*z)) (valid_add h (fresh d (by simp)) (div d (by simp))) dsnd
-    · intro j hj
-      have old := fresh j (List.mem_cons_of_mem d hj)
-      have neq : j*z ≠ d*z := fun h => dnot (Nat.eq_of_mul_eq_mul_right hz h ▸ hj)
-      unfold addOne
-      split
-      · exact fun hmem => (List.mem_cons.mp hmem).elim neq old
-      · exact old
-    · exact fun j hj => div j (List.mem_cons_of_mem d hj)
-
-theorem valid_stages {p b : ℕ} {base : Replay.Low} (hp : 0<p) (hpb : ¬ p∣b)
-    (hv : Valid b base) (e : ℕ) : Valid (b * p^e) (stages p base e) := by
-  induction e with
-  | zero => simpa [stages] using hv
-  | succ e ih =>
-    rw [stages, addLayer]
-    have lift : b * p^e ∣ b * p^(e+1) := Nat.mul_dvd_mul_left b
-      (pow_dvd_pow p (by omega))
-    apply valid_fold (Nat.pow_pos hp) base.ds _ (ih.mono lift) hv.2.1
-    · intro d _ old
-      exact next_layer_not_dvd hp hpb (ih.2.2 _ old)
-    · intro d hd
-      exact Nat.mul_dvd_mul (hv.2.2 d hd) dvd_rfl
-
-theorem valid_extend {p b e : ℕ} {base : Replay.Low} (_hb : 0<b) (hp : p.Prime)
-    (hpb : ¬p∣b) (hv : Valid b base) : Valid (b*p^e) (extend p e base) := by
-  unfold extend
-  split
-  · exact hv.mono (dvd_mul_right ..)
-  · exact valid_stages hp.pos hpb hv e
-
-theorem Valid.pseudo {b n E : ℕ} {s : Replay.Low} (h : Valid b s)
-    (hb : 0<b) (bn : b∣n) (lt : b<n)
-    (hsig : ArithmeticFunction.sigma 1 n = 2*n+E) (test : s.bits.testBit E = true) :
-    n.Pseudoperfect :=
-  bitsSound_pseudo h.1 h.2.2 hb bn lt hsig test
-
-theorem Valid.pseudo_of_excess_lt {b n E : ℕ} {s : Replay.Low} (h : Valid b s)
-    (bn : b∣n) (lt : E<n)
-    (hsig : ArithmeticFunction.sigma 1 n = 2*n+E) (test : s.bits.testBit E = true) :
-    n.Pseudoperfect :=
-  bitsSound_pseudo_of_excess_lt h.1 h.2.2 bn lt hsig test
-
-end OMA.WeirdEleven.Replay.Low
 end
 
 section
@@ -494,8 +252,6 @@ end OMA.WeirdSeven
 
 namespace OMA.WeirdTwelve
 
-abbrev StopTest12 := ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
-
 /-- Products of the first m lower bounds and of their predecessors. -/
 def minRest12 (sentinel : ℕ) : ℕ → List ℕ → ℕ × ℕ
   | 0, _ => (1, 1)
@@ -505,18 +261,35 @@ def minRest12 (sentinel : ℕ) : ℕ → List ℕ → ℕ × ℕ
     (p*z.1, (p-1)*z.2)
 
 def cut12 (k s u v : ℕ) : Bool :=
-  decide (10^21 ≤ k*u ∨ s*u ≤ 2*k*v)
+  Nat.ble (10^21) (Nat.mul k u) || Nat.ble (Nat.mul s u) (Nat.mul (Nat.mul 2 k) v)
 
 /-- Try successive exponents at p while the new proper prefix can still occur. -/
-def powers12 (k s p u : ℕ) (step : ℕ → ℕ → ℕ → Bool) : ℕ → ℕ → ℕ → ℕ → Bool
-  | 0, _, _, _ => true
-  | fuel+1, e, z, g =>
-    let zz := z*p
-    let gg := g*p+1
-    let x := k*zz
-    let y := s*gg
-    if 10^21 ≤ x*u ∨ 2*x ≤ y then true
-    else step (e+1) x y && powers12 k s p u step fuel (e+1) zz gg
+def powers12 (k s p u : ℕ) (step : ℕ → ℕ → ℕ → Bool) : ℕ → ℕ → ℕ → ℕ → Bool :=
+  Nat.rec (motive := fun _ => ℕ → ℕ → ℕ → Bool) (fun _ _ _ => true)
+    (fun _ more e z g =>
+      let zz := Nat.mul z p
+      let gg := Nat.add (Nat.mul g p) 1
+      let x := Nat.mul k zz
+      let y := Nat.mul s gg
+      Nat.ble (10^21) (Nat.mul x u) || Nat.ble (Nat.mul 2 x) y ||
+        (step (e+1) x y && more (e+1) zz gg))
+
+theorem powers12_zero (k s p u : ℕ) (step : ℕ → ℕ → ℕ → Bool) (e z g : ℕ) :
+    powers12 k s p u step 0 e z g = true := rfl
+
+theorem powers12_succ (k s p u : ℕ) (step : ℕ → ℕ → ℕ → Bool) (fuel e z g : ℕ) :
+    powers12 k s p u step (fuel+1) e z g =
+      if 10^21 ≤ k*(z*p)*u ∨ 2*(k*(z*p)) ≤ s*(g*p+1) then true
+      else step (e+1) (k*(z*p)) (s*(g*p+1)) &&
+        powers12 k s p u step fuel (e+1) (z*p) (g*p+1) := by
+  let stop := Nat.ble (10^21) (k*(z*p)*u) || Nat.ble (2*(k*(z*p))) (s*(g*p+1))
+  have spec : stop = true ↔ 10^21 ≤ k*(z*p)*u ∨ 2*(k*(z*p)) ≤ s*(g*p+1) := by
+    simp only [stop, Bool.or_eq_true, Nat.ble_eq]
+  change (stop || (step (e+1) (k*(z*p)) (s*(g*p+1)) &&
+    powers12 k s p u step fuel (e+1) (z*p) (g*p+1))) = _
+  split
+  · rw [spec.mpr ‹_›, Bool.true_or]
+  · rw [Bool.eq_false_iff.mpr (mt spec.mp ‹_›), Bool.false_or]
 
 /-- Enumerate possible next primes. An exhausted atlas still requires a cutoff. -/
 def primes12 (sentinel r k s : ℕ)
@@ -530,20 +303,9 @@ def primes12 (sentinel r k s : ℕ)
       (powers12 k s p z.1 (fun e x y => step p e x y ps) 48 0 1 1 &&
        primes12 sentinel r k s step ps)
 
-
 end OMA.WeirdTwelve
 
 namespace OMA.WeirdSeven
-
-theorem factValuePos {t : List (ℕ × ℕ)}
-    (pr : ∀ a ∈ t, 2 ≤ a.1 ∧ 1 ≤ a.2) : 0 < factValue t := by
-  induction t with
-  | nil => decide
-  | cons a t ih =>
-    obtain ⟨p,e⟩ := a
-    have h : 2 ≤ p := (pr _ (.head _)).1
-    exact Nat.mul_pos (pow_pos (by omega : 0 < p) e)
-      (ih fun a ha => pr a (.tail _ ha))
 
 theorem minProdLe {t : List (ℕ × ℕ)}
     (pr : ∀ a ∈ t, 2 ≤ a.1 ∧ 1 ≤ a.2) : (t.map Prod.fst).prod ≤ factValue t := by
@@ -594,90 +356,6 @@ theorem upperForTrace {x y : ℕ} {t : List (ℕ × ℕ)}
 
 end OMA.WeirdSeven
 
-namespace OMA.WeirdSeven
-
-private theorem prefixProductFloor {t : List (ℕ × ℕ)} {p : ℕ}
-    (h : ∀ a ∈ t, p ≤ a.1) :
-    p^t.length ≤ (t.map Prod.fst).prod := by
-  induction t with
-  | nil => simp
-  | cons a t ih =>
-    simp only [List.length_cons, List.map_cons, List.prod_cons, pow_succ']
-    exact Nat.mul_le_mul (h a (.head _)) (ih fun b hb => h b (.tail _ hb))
-
-private theorem commonPrimeRatio {t : List (ℕ × ℕ)} {p : ℕ} (hp : 2 ≤ p)
-    (h : ∀ a ∈ t, p ≤ a.1) :
-    (p-1)^t.length * (t.map Prod.fst).prod ≤
-    p^t.length * (t.map fun a => a.1-1).prod := by
-  induction t with
-  | nil => simp
-  | cons a t ih =>
-    have hq := h a (.head _)
-    have h1 : p-1 + 1 = p := by omega
-    have h2 : a.1-1 + 1 = a.1 := by omega
-    have step : (p-1) * a.1 ≤ p * (a.1-1) := by
-      nlinarith only [h1, h2, hq, congrArg (fun n => n * a.1) h1,
-        congrArg (fun n => p * n) h2]
-    have sub := ih fun b hb => h b (.tail _ hb)
-    simpa only [List.length_cons, List.map_cons, List.prod_cons, pow_succ, mul_assoc,
-      mul_comm, mul_left_comm] using Nat.mul_le_mul step sub
-
-/-- Bound the next prime from the size and abundance of every completion. -/
-theorem prefixCut {k s p cap : ℕ} {t : List (ℕ × ℕ)}
-    (hp : 2 ≤ p) (h : ∀ a ∈ t, p ≤ a.1 ∧ 1 ≤ a.2)
-    (hcap : k*factValue t < cap) (hab : 2*(k*factValue t) < s*factSigma t) :
-    k*p^t.length < cap ∧ 2*k*(p-1)^t.length < s*p^t.length := by
-  have hmin := fun a ha => (h a ha).1
-  have hfac : ∀ a ∈ t, 2 ≤ a.1 ∧ 1 ≤ a.2 :=
-    fun a ha => ⟨hp.trans (h a ha).1, (h a ha).2⟩
-  refine ⟨lt_of_le_of_lt (Nat.mul_le_mul_left k ((prefixProductFloor hmin).trans (minProdLe hfac))) hcap, ?_⟩
-  have hab' := upperForTrace hfac hab
-  have hr := commonPrimeRatio hp hmin
-  let D := (t.map fun a => a.1-1).prod
-  refine lt_of_mul_lt_mul_right (a := D) ?_ (Nat.zero_le _)
-  calc
-    (2*k*(p-1)^t.length)*D = (2*k*D)*(p-1)^t.length := by ac_rfl
-    _ < (s*(t.map Prod.fst).prod)*(p-1)^t.length :=
-      Nat.mul_lt_mul_of_pos_right hab' (pow_pos (by omega) _)
-    _ = s*((p-1)^t.length*(t.map Prod.fst).prod) := by ac_rfl
-    _ ≤ s*(p^t.length*D) := Nat.mul_le_mul_left s hr
-    _ = _ := by ac_rfl
-
-/-- A homogeneous form of Bernoulli's inequality, valid for every positive p. -/
-private theorem prefixBernoulli {p : ℕ} (hp : 0 < p) (m : ℕ) :
-    p^(m+1) ≤ p*(p-1)^m + m*p^m := by
-  induction m with
-  | zero => simp
-  | succ m ih =>
-    have hsplit : p - 1 + 1 = p := by omega
-    have hmul := Nat.mul_le_mul_right (p-1) ih
-    have hlo := Nat.mul_le_mul_left (m*p^m) (Nat.sub_le p 1)
-    calc
-      p^(m+1+1) = p^(m+1)*(p-1) + p^(m+1) := by
-        rw [pow_succ p (m+1), ← Nat.mul_succ]
-        exact congrArg (p^(m+1) * ·) hsplit.symm
-      _ ≤ (p*(p-1)^m + m*p^m)*(p-1) + p^(m+1) := Nat.add_le_add_right hmul _
-      _ = p*(p-1)^(m+1) + (m*p^m)*(p-1) + p^(m+1) := by rw [pow_succ (p-1)]; ring
-      _ ≤ p*(p-1)^(m+1) + (m*p^m)*p + p^(m+1) := by omega
-      _ = p*(p-1)^(m+1) + (m+1)*p^(m+1) := by rw [pow_succ p]; ring
-
-/-- The scalar bound gives a finite prime loop whenever the prefix is deficient. -/
-theorem prefixPrimeScalar {k s p m : ℕ} (hk : 0 < k) (hp : 2 ≤ p) (hm : 0 < m)
-    (hu : 2*k*(p-1)^m < s*p^m) : p*(2*k-s) < 2*k*m := by
-  by_cases hsk : s ≤ 2*k
-  · have hb := Nat.mul_le_mul_left (2*k) (prefixBernoulli (by omega : 0 < p) m)
-    have hscaled := Nat.mul_lt_mul_of_pos_left hu (by omega : 0 < p)
-    have hsub := Nat.sub_add_cancel hsk
-    have hsubst := congrArg (fun a : ℕ => a * p * p^m) hsub
-    rw [pow_succ] at hb
-    refine lt_of_mul_lt_mul_right (a := p^m) ?_ (Nat.zero_le _)
-    nlinarith only [hb, hscaled, hsubst]
-  · have hz : 2*k-s = 0 := by omega
-    rw [hz, Nat.mul_zero]
-    positivity
-
-end OMA.WeirdSeven
-
 namespace OMA.WeirdTwelve
 open OMA.WeirdSeven ArithmeticFunction
 
@@ -707,96 +385,11 @@ theorem sortedFactors_actual {n : ℕ} (ho : Odd n) (ab : n.Abundant)
     obtain ⟨p,hp',rfl⟩ := List.mem_map.mp ha
     exact ⟨hp, ho.of_dvd_nat (Nat.dvd_of_mem_primeFactors (by simpa using hp')), he⟩
 
-theorem elevenFactorization {n : ℕ} (ho : Odd n) (ab : n.Abundant)
-    (prim : ∀ d ∈ n.properDivisors, d.Deficient) (h3 : 3 ∣ n) (hc : n.primeFactors.card=11) :
-    ∃ e tail, sortedFactors n = (3,e)::tail ∧ tail.length=10 ∧ Actual n ((3,e)::tail) := by
-  have f := sortedFactors_actual ho ab prim
-  have hl := f.card.trans hc
-  obtain ⟨⟨p,e⟩,tail,ht,hlen⟩ := List.length_eq_succ_iff.mp hl
-  have eqf := ht.symm
-  rw [eqf] at f
-  have mem3 : (3,n.factorization 3) ∈ sortedFactors n := by
-    apply List.mem_map.mpr
-    exact ⟨3, by simpa using Nat.mem_primeFactors.mpr ⟨by decide, h3, ab.pos.ne'⟩, rfl⟩
-  have hp := f.factors (p,e) (.head _)
-  have hp2 := hp.1.two_le
-  have hpo : Odd p := hp.2.1
-  have head3 : p=3 := by
-    rw [eqf] at mem3
-    rcases List.mem_cons.mp mem3 with h | h
-    · exact (congrArg Prod.fst h).symm
-    · have lt := (List.pairwise_cons.mp f.sorted).1 _ h
-      change p<3 at lt
-      have opp := hpo.not_two_dvd_nat
-      omega
-  subst p
-  exact ⟨e,tail,eqf,hlen,f⟩
-
 theorem factSigma_append (xs ys : List (ℕ × ℕ)) :
     factSigma (xs++ys) = factSigma xs * factSigma ys := by
   induction xs with
   | nil => simp [factSigma]
   | cons a xs ih => obtain ⟨p,e⟩ := a; simp [factSigma,ih,Nat.mul_assoc]
-
-theorem factorSupport {xs : List (ℕ × ℕ)} (hp : ∀ a ∈ xs, a.1.Prime ∧ 0 < a.2) :
-    (factValue xs).primeFactors = (xs.map Prod.fst).toFinset := by
-  induction xs with
-  | nil => simp [factValue]
-  | cons a xs ih =>
-    obtain ⟨p,e⟩ := a
-    obtain ⟨pr,he⟩ := hp (p,e) (.head _)
-    have htail := fun b hb => hp b (List.mem_cons_of_mem (p,e) hb)
-    have ht := factValuePos (fun b hb => ⟨(htail b hb).1.two_le,(htail b hb).2⟩)
-    rw [factValue, Nat.primeFactors_mul (pow_ne_zero _ pr.ne_zero) ht.ne',
-      Nat.primeFactors_pow p (by exact Nat.ne_of_gt he), pr.primeFactors, ih htail]
-    simp
-
-
-theorem Actual.prefixBounds {n cap : ℕ} {pre tail : List (ℕ × ℕ)} (f : Actual n (pre++tail))
-    (hc : n<cap) {p : ℕ} (hp : 2 ≤ p) (hfloor : ∀ a ∈ tail, p ≤ a.1) :
-    factValue pre*p^tail.length < cap ∧
-      2*factValue pre*(p-1)^tail.length < factSigma pre*p^tail.length := by
-  have hval := f.value
-  rw [factValue_append_factors] at hval
-  apply prefixCut hp (fun a ha => ⟨hfloor a ha,(f.factors a (List.mem_append_right _ ha)).2.2⟩) (hval ▸ hc)
-  have hs := f.sigma_eq
-  rw [factSigma_append] at hs
-  rw [hval,← hs, sigma_one_apply,Nat.sum_divisors_eq_sum_properDivisors_add_self]
-  have ab := f.abundant
-  unfold Nat.Abundant at ab
-  omega
-
-/-- The atlas may end before the largest actual factor. -/
-theorem atlasLowerMatch {atlas : List ℕ} {tail : List (ℕ × ℕ)}
-    (ha : atlas.Pairwise (· < ·)) (ht : tail.Pairwise (fun a b => a.1 < b.1))
-    (hlen : tail.length ≤ atlas.length)
-    (hcover : ∀ a ∈ tail, a.1 ∈ atlas ∨ ∀ p ∈ atlas, p ≤ a.1) :
-    List.Forall₂ (fun p a => p ≤ a.1) (atlas.take tail.length) tail := by
-  induction tail generalizing atlas with
-  | nil => simp
-  | cons a tail ih =>
-    cases atlas with
-    | nil => simp at hlen
-    | cons p ps =>
-      have ha' := List.pairwise_cons.mp ha
-      have ht' := List.pairwise_cons.mp ht
-      have ple : p ≤ a.1 := by
-        rcases hcover a (.head _) with h | h
-        · rcases List.mem_cons.mp h with e | m
-          · exact e.ge
-          · exact (ha'.1 _ m).le
-        · exact h p (.head _)
-      simp only [List.length_cons,List.take_succ_cons]
-      refine .cons ple ?_
-      apply ih ha'.2 ht'.2 (by simpa using hlen)
-      intro b mb
-      rcases hcover b (.tail _ mb) with h | h
-      · left
-        rcases List.mem_cons.mp h with eq | mem
-        · have blt := ht'.1 b mb
-          omega
-        · exact mem
-      · exact Or.inr fun q mq => h q (.tail _ mq)
 
 theorem matchedFloors {ls : List ℕ} {t : List (ℕ × ℕ)}
     (match' : ls.Forall₂ (fun p a => p ≤ a.1) t) (hp : ∀ p∈ls, 2 ≤ p) :
@@ -852,18 +445,6 @@ theorem Actual.prefixMatched {n cap : ℕ} {pre tail : List (ℕ × ℕ)} (f : A
     _ = factSigma pre * ((floors.map (·-1)).prod * (tail.map Prod.fst).prod) := by ac_rfl
     _ ≤ _ := h₂
     _ = _ := by ac_rfl
-
-theorem Actual.prefixAtlas {n cap : ℕ} {pre tail : List (ℕ × ℕ)} (f : Actual n (pre++tail))
-    (hc : n < cap) {atlas : List ℕ}
-    (sorted : atlas.Pairwise (· < ·)) (hlen : tail.length ≤ atlas.length)
-    (hprime : ∀ p ∈ atlas, 2 ≤ p)
-    (hcover : ∀ a ∈ tail, a.1 ∈ atlas ∨ ∀ p ∈ atlas, p ≤ a.1) :
-    let floors := atlas.take tail.length
-    factValue pre * floors.prod < cap ∧
-    2 * factValue pre * (floors.map (·-1)).prod < factSigma pre * floors.prod := by
-  exact f.prefixMatched hc
-    (atlasLowerMatch sorted (List.pairwise_append.mp f.sorted).2.1 hlen hcover)
-    (fun p h => hprime p (List.mem_of_mem_take h))
 
 theorem Actual.deficientPrefix {n : ℕ} {pre tail : List (ℕ × ℕ)} (f : Actual n (pre++tail))
     (ht : tail ≠ []) : factSigma pre < 2 * factValue pre :=
@@ -921,7 +502,7 @@ theorem Actual.partialBounds {n cap p e u : ℕ} {pre tail : List (ℕ × ℕ)}
 
 end OMA.WeirdTwelve
 
-namespace OMA.WeirdSeven.H3
+namespace OMA.WeirdSeven.PrimeAtlas
 
 structure Atlas (lo sentinel : ℕ) (ps : List ℕ) : Prop where
   le_sentinel : lo ≤ sentinel
@@ -955,63 +536,10 @@ theorem Atlas.head_le {lo sentinel q : ℕ} {ps : List ℕ} (h : Atlas lo sentin
       · exact le_rfl
       · exact ((List.pairwise_cons.mp h.sorted).1 _ mem).le
 
-
-end OMA.WeirdSeven.H3
-
-open OMA.WeirdSeven.H3
-namespace OMA.WeirdTwelve
-
-private def sixFactorial : ℕ := 12696403353658275925965100847566516959580321051449436762275840000000000000
-
-private theorem sixFactorial_eq : sixFactorial = Nat.factorial 55 := by decide +kernel
-
-/-- Above 55, every composite below 1300 has a common factor with 55!. -/
-private def sixPrimeTest (n : ℕ) : Bool :=
-  if n ≤ 55 then decide n.Prime else n.gcd sixFactorial == 1
-
-private theorem sixPrimeTest_iff {n : ℕ} (hi : n < 1300) :
-    sixPrimeTest n = true ↔ n.Prime := by
-  by_cases h : n ≤ 55
-  · simp [sixPrimeTest, h]
-  simp only [sixPrimeTest, h, if_false, beq_iff_eq, sixFactorial_eq]
-  change n.Coprime (Nat.factorial 55) ↔ n.Prime
-  constructor
-  · intro hc
-    by_contra hn
-    have hp := Nat.minFac_prime (by omega : n ≠ 1)
-    have hs := Nat.minFac_sq_le_self (by omega : 0 < n) hn
-    have hsmall : n.minFac ≤ 55 := by
-      by_contra! hl
-      have hb := Nat.pow_le_pow_left hl 2
-      norm_num at hb
-      omega
-    exact hp.coprime_iff_not_dvd.mp (hc.coprime_dvd_left (Nat.minFac_dvd n))
-      (hp.dvd_factorial.mpr hsmall)
-  · intro hp
-    exact hp.coprime_iff_not_dvd.mpr (fun hd => h (hp.dvd_factorial.mp hd))
-
-
-def primeAtlas : List ℕ := [5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421, 431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541, 547, 557, 563, 569, 571, 577, 587, 593, 599, 601, 607, 613, 617, 619, 631, 641, 643, 647, 653, 659, 661, 673, 677, 683, 691, 701, 709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797, 809, 811, 821, 823, 827, 829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929, 937, 941, 947, 953, 967, 971, 977, 983, 991, 997, 1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049, 1051, 1061, 1063, 1069, 1087, 1091, 1093, 1097, 1103, 1109, 1117, 1123, 1129, 1151, 1153, 1163, 1171, 1181, 1187, 1193, 1201, 1213, 1217, 1223, 1229, 1231, 1237, 1249, 1259, 1277, 1279, 1283, 1289, 1291, 1297]
-
-set_option maxRecDepth 10000 in
-set_option maxHeartbeats 1000000 in
-private theorem primeAtlas_eq : primeAtlas =
-    (List.range' 4 1296).filter sixPrimeTest := by decide +kernel
-
-theorem primeAtlasFull : Atlas 4 1300 primeAtlas := by
-  rw [primeAtlas_eq]
-  refine ⟨by decide, ?_, ?_, ?_⟩
-  · intro p hp hl hh
-    exact List.mem_filter.mpr ⟨List.mem_range'_1.mpr ⟨hl, hh⟩, (sixPrimeTest_iff hh).mpr hp⟩
-  · exact (List.pairwise_lt_range' 1 (by decide)).filter _
-  · intro p hp
-    exact List.mem_range'_1.mp (List.mem_filter.mp hp).1
-
-
-end OMA.WeirdTwelve
+end OMA.WeirdSeven.PrimeAtlas
 
 namespace OMA.WeirdTwelve
-open OMA.WeirdSeven OMA.WeirdSeven.H3
+open OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas
 
 private def floorList (v : ℕ) : ℕ → List ℕ → List ℕ
   | 0, _ => []
@@ -1086,14 +614,15 @@ theorem Actual.cut12_false {n : ℕ} {pre tail : List (ℕ × ℕ)}
     cut12 (factValue pre) (factSigma pre) (minRest12 v tail.length ps).1
       (minRest12 v tail.length ps).2 = false := by
   obtain ⟨h₁,h₂⟩ := f.minRestBounds cap A low floors
-  simp only [cut12, decide_eq_false_iff_not]
-  omega
+  exact Bool.or_eq_false_iff.mpr
+    ⟨Bool.eq_false_iff.mpr (mt Nat.le_of_ble_eq_true h₁.not_ge),
+      Bool.eq_false_iff.mpr (mt Nat.le_of_ble_eq_true h₂.not_ge)⟩
 
 private theorem geom_succ12 (p k : ℕ) : geom p (k+1) = geom p k * p + 1 := by
   unfold geom
   rw [geom_sum_succ,Nat.mul_comm p]
 
-private theorem powers12_extract {k s p u fuel done target : ℕ} {step : ℕ→ℕ→ℕ→Bool}
+theorem powers12_extract {k s p u fuel done target : ℕ} {step : ℕ→ℕ→ℕ→Bool}
     (gt : done < target) (hmax : target ≤ done+fuel)
     (live : ∀ i, done < i → i ≤ target → k*p^i*u < 10^21 ∧ s*geom p i < 2*(k*p^i))
     (ok : powers12 k s p u step fuel done (p^done) (geom p done)=true) :
@@ -1103,12 +632,12 @@ private theorem powers12_extract {k s p u fuel done target : ℕ} {step : ℕ→
   | succ fuel ih =>
     obtain ⟨cap,defi⟩ := live (done+1) (by omega) (by omega)
     have pass : ¬(10^21 ≤ k*p^(done+1)*u ∨ 2*(k*p^(done+1)) ≤ s*geom p (done+1)) := by omega
-    rw [powers12,←pow_succ,←geom_succ12,if_neg pass,Bool.and_eq_true] at ok
+    rw [powers12_succ,←pow_succ,←geom_succ12,if_neg pass,Bool.and_eq_true] at ok
     rcases eq_or_lt_of_le (show done+1 ≤ target by omega) with eq | lt
     · exact eq ▸ ok.1
     · exact ih lt (by omega) (fun i h => live i (by omega)) ok.2
 
-private theorem exp_lt_49 {n p e : ℕ} {pre tail : List (ℕ × ℕ)}
+theorem exp_lt_49 {n p e : ℕ} {pre tail : List (ℕ × ℕ)}
     (f : Actual n (pre ++ (p,e)::tail)) (cap : n < 10^21) : e < 49 := by
   have h := f.factors (p,e) (List.mem_append_right _ (.head _))
   have p2 : 2 ≤ p := h.1.two_le
@@ -1163,333 +692,126 @@ theorem Actual.primes12_extract {n p e : ℕ} {pre tail : List (ℕ × ℕ)}
       simpa [geom] using ok.1
     · exact ih A.tail (by omega) (by omega) ok.2
 
-
 end OMA.WeirdTwelve
 end
 
 section
-/- Join the central divisor cover and the exact finite low-excess computation. -/
+namespace OMA.WeirdEleven.Replay
 
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve OMA.WeirdEleven
+structure Low where
+  ds : List ℕ
+  bits : ℕ
 
-namespace OMA.WeirdTen
+namespace Low
 
-theorem tenFactorization {n : ℕ} (ho : Odd n) (ab : n.Abundant)
-    (prim : ∀ d ∈ n.properDivisors, d.Deficient) (h3 : 3 ∣ n) (hc : n.primeFactors.card=10) :
-    ∃ e tail, sortedFactors n = (3,e)::tail ∧ tail.length=9 ∧ Actual n ((3,e)::tail) := by
-  have f := sortedFactors_actual ho ab prim
-  have hl := f.card.trans hc
-  obtain ⟨⟨p,e⟩,tail,ht,hlen⟩ := List.length_eq_succ_iff.mp hl
-  have eqf := ht.symm
-  rw [eqf] at f
-  have mem3 : (3,n.factorization 3) ∈ sortedFactors n := by
-    apply List.mem_map.mpr
-    exact ⟨3, by simpa using Nat.mem_primeFactors.mpr ⟨by decide, h3, ab.pos.ne'⟩, rfl⟩
-  have hp := f.factors (p,e) (.head _)
-  have hp2 := hp.1.two_le
-  have hpo : Odd p := hp.2.1
-  have head3 : p=3 := by
-    rw [eqf] at mem3
-    rcases List.mem_cons.mp mem3 with h | h
-    · exact (congrArg Prod.fst h).symm
-    · have lt := (List.pairwise_cons.mp f.sorted).1 _ h
-      change p<3 at lt
-      have opp := hpo.not_two_dvd_nat
-      omega
-  subst p
-  exact ⟨e,tail,eqf,hlen,f⟩
+def initial : Low := ⟨[1], 3⟩
 
-theorem geom_three (e : ℕ) : geom 3 e = (3^(e+1)-1)/2 := by
-  have h : 2 * geom 3 e + 1 = 3^(e+1) := by
-    induction e with
-    | zero => simp [geom]
-    | succ e ih =>
-      rw [geom, Finset.sum_range_succ]
-      change 2 * (geom 3 e + 3^(e+1)) + 1 = _
-      rw [pow_succ (n:=e+1)]
-      omega
-  omega
-
-private theorem exponent_le {n e : ℕ} {tail : List (ℕ×ℕ)}
-    (f : Actual n ((3,e)::tail)) (cap : n<10^21)
-    (len : tail.length=9) (lb : ∀ a∈tail, 4 ≤ a.1) : e≤21 := by
-  have ht := Actual.minRest_le (pre:=[(3,e)]) (tail:=tail) f primeAtlasFull (by decide) lb
-  rw [len] at ht
-  have floor : 33426748355 ≤ factValue tail := by
-    exact (show (minRest12 1300 9 primeAtlas).1 = 33426748355 by decide) ▸ ht
-  have hv : 3^e * factValue tail = n := f.value
-  by_contra! many
-  have p : 3^22 ≤ 3^e := Nat.pow_le_pow_right (by decide) many
-  have bound := Nat.mul_le_mul p floor
-  rw [hv] at bound
-  omega
-
-
-/-- For a known high-excess proof, it suffices to handle the twenty-one possible
-exponents of the smallest prime and the nine larger prime powers. -/
-theorem proof_of_excess_cases (cutoff : ℕ)
-    (high : ∀ n < 10^21, Odd n → n.Abundant →
-      (∀ d ∈ n.properDivisors, d.Deficient) → 3 ∣ n → n.primeFactors.card=10 →
-      cutoff ≤ n.properDivisors.sum id - n → n.Pseudoperfect)
-    (low : ∀ {n E e : ℕ} {tail : List (ℕ×ℕ)},
-      Actual n ((3,e)::tail) → tail.length=9 → (∀ a∈tail, 4 ≤ a.1) →
-      0 < e → e ≤ 21 → n < 10^21 → E < cutoff → E%4=2 → 0<E →
-      sigma 1 n = 2*n+E → n.Pseudoperfect) :
-    OMA.R_Erdos470_erdos_470_variants_odd_weird_10_pow_21_R1_H1_R2_H4_R1.H1 := by
-  intro n cap ho ab prim div card
-  let E := n.properDivisors.sum id - n
-  by_cases large : cutoff ≤ E
-  · exact high n cap ho ab prim div card large
-  obtain ⟨e,tail,_,len,f⟩ := tenFactorization ho ab prim div card
-  have he := (f.factors (3,e) (by simp)).2.2
-  have floor : ∀ a∈tail, 4 ≤ a.1 := fun a ha => (List.pairwise_cons.mp f.sorted).1 a ha
-  have pos : n<n.properDivisors.sum id := ab
-  apply low (E:=E) f len floor he (exponent_le f cap len floor) cap (by omega)
-      (excess_mod_four_of_ten cap ho card prim ab) (by dsimp [E]; omega)
-  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self]
-  change n.properDivisors.sum id+n = 2*n+(n.properDivisors.sum id-n)
-  omega
-
-end OMA.WeirdTen
+end Low
+end OMA.WeirdEleven.Replay
 end
 
 section
-/- Restrictions on the last prime power of a primitive abundant integer.
-The divisor sum of the earlier factors determines the only possible prime
-when its exponent is greater than one. -/
+/-
+A bit at position z on a prefix records a sum of distinct small divisors.
+The shift-and-union argument and complement-of-excess observation also appear
+in open-math-agents PR #132374, in particular in lowSubsetBits_sound and
+pseudoOfExcessCover. Here the state can be updated as prime factors are added.
+-/
 
 open ArithmeticFunction Finset
 
 namespace OMA.WeirdEleven
 
-private theorem geom_bound (s d q : ℕ) (h : s + d ≤ q * d) (a : ℕ) :
-    s * (∑ i ∈ range (a + 1), q ^ i) + d ≤ (s + d) * q ^ a := by
-  induction a with
-  | zero => simp
-  | succ a ih =>
-    rw [geom_sum_succ (n := a+1), pow_succ' q a]
-    calc
-      s * (q * (∑ i ∈ range (a+1), q^i) + 1) + d =
-          q * (s * (∑ i ∈ range (a+1), q^i)) + (s + d) := by ring
-      _ ≤ q * (s * (∑ i ∈ range (a+1), q^i)) + q * d := Nat.add_le_add_left h _
-      _ = q * (s * (∑ i ∈ range (a+1), q^i) + d) := by ring
-      _ ≤ q * ((s+d) * q^a) := Nat.mul_le_mul_left q ih
-      _ = (s+d) * (q * q^a) := by ring
+def BitsSound (ds : List ℕ) (bits : ℕ) : Prop :=
+  ∀ z : ℕ, bits.testBit z = true → ∃ s ⊆ ds.toFinset, s.sum id = z
 
-private theorem sigma_eq (n : ℕ) : sigma 1 n = n.properDivisors.sum id + n := by
-  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self]
-  rfl
+def addDivisor (bits d : ℕ) : ℕ := (bits ||| (bits <<< d)) % 2^391
 
-private theorem sigma_prime_mul (b q : ℕ) (hp : q.Prime) (hc : b.Coprime q) :
-    sigma 1 (b*q) = sigma 1 b * (q + 1) := by
-  rw [isMultiplicative_sigma.map_mul_of_coprime hc]
-  have h := sigma_one_apply_prime_pow (i := 1) hp
-  simpa [Finset.sum_range_succ, Nat.add_comm] using congrArg (sigma 1 b * ·) h
-
-/-- If both b and b*q are deficient and b*q^a is abundant, q is determined
-by b, independent of the exponent. For a primitive abundant number and a≥2
-the two deficiency hypotheses hold automatically. -/
-theorem last_prime_of_deficient_prefix {b q a : ℕ} (hp : q.Prime) (hc : b.Coprime q)
-    (hb : b.Deficient) (hbq : (b*q).Deficient) (ha : (b*q^a).Abundant) :
-    q = sigma 1 b / (2*b - sigma 1 b) + 1 := by
-  let s := sigma 1 b
-  let d := 2*b - s
-  have hs : s < 2*b := by
-    dsimp [s]
-    rw [sigma_eq]
-    change b.properDivisors.sum id < b at hb
+theorem bitsSound_step_raw {ds : List ℕ} {bits d : ℕ}
+    (h : BitsSound ds bits) (fresh : d ∉ ds) :
+    BitsSound (d :: ds) (bits ||| (bits <<< d)) := by
+  intro z hz
+  simp only [Nat.testBit_or, Nat.testBit_shiftLeft, Bool.or_eq_true,
+    Bool.and_eq_true, decide_eq_true_eq] at hz
+  rcases hz with old | ⟨dz, old⟩
+  · obtain ⟨s, hs, sum⟩ := h z old
+    exact ⟨s, hs.trans (by simp), sum⟩
+  · obtain ⟨s, hs, sum⟩ := h (z-d) old
+    have nd : d ∉ s := fun hd => fresh (List.mem_toFinset.mp (hs hd))
+    refine ⟨insert d s, by simpa using Finset.insert_subset_insert d hs, ?_⟩
+    rw [Finset.sum_insert nd, id_eq, sum]
     omega
-  have hd : 0 < d := by dsimp [d]; omega
-  have hsd : s+d = 2*b := by dsimp [d]; omega
-  have hlow : s < q*d := by
-    have h' := sigma_eq (b*q)
-    rw [sigma_prime_mul b q hp hc] at h'
-    change (b*q).properDivisors.sum id < b*q at hbq
-    change s * (q+1) = _ at h'
-    have lt : s*(q+1) < 2*(b*q) := by omega
-    nlinarith only [lt, congrArg (· * q) hsd]
-  have hhigh : q*d < s+d := by
-    by_contra! h
-    have bound := geom_bound s d q h a
-    have eq := sigma_eq (b*q^a)
-    rw [isMultiplicative_sigma.map_mul_of_coprime (hc.pow_right a),
-      sigma_one_apply_prime_pow hp] at eq
-    change s * _ = _ at eq
-    change b*q^a < (b*q^a).properDivisors.sum id at ha
-    rw [hsd] at bound
-    nlinarith only [eq, ha, bound, hd]
-  have lo : s/d < q := (Nat.div_lt_iff_lt_mul hd).2 hlow
-  have qp := hp.pos
-  have hi : q-1 ≤ s/d := (Nat.le_div_iff_mul_le hd).2 (by
-    rw [Nat.sub_mul, one_mul]
-    omega)
-  change q = s/d + 1
+
+theorem bitsSound_step {ds : List ℕ} {bits d : ℕ}
+    (h : BitsSound ds bits) (fresh : d ∉ ds) :
+    BitsSound (d::ds) (addDivisor bits d) := by
+  intro z hz
+  simp only [addDivisor, Nat.testBit_mod_two_pow, Bool.and_eq_true] at hz
+  exact bitsSound_step_raw h fresh z hz.2
+
+theorem bitsSound_empty : BitsSound [] 1 := by
+  intro z hz
+  have eq := Nat.testBit_one_eq_true_iff_self_eq_zero.mp hz
+  exact ⟨∅, Finset.empty_subset _, by simp [eq]⟩
+
+theorem bitsSound_one : BitsSound [1] 3 := by
+  have h := bitsSound_step (d:=1) bitsSound_empty (by simp)
+  have hv : addDivisor 1 1 = 3 := by decide +kernel
+  simpa only [hv] using h
+
+private theorem pseudo_of_excess_subset {n E : ℕ} {s : Finset ℕ} (hn : 0<n)
+    (hsub : s ⊆ n.properDivisors) (sum : s.sum id = E)
+    (hsig : sigma 1 n = 2*n+E) : n.Pseudoperfect := by
+  refine ⟨hn, n.properDivisors \ s, Finset.sdiff_subset, ?_⟩
+  have hcomp := Finset.sum_sdiff hsub (f:=id)
+  rw [sum] at hcomp
+  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self] at hsig
+  simp only [id_eq] at hcomp
   omega
 
+/-- Enough when the prefix is the full integer: each used divisor is at most its total E. -/
+theorem bitsSound_pseudo {ds : List ℕ} {bits b n E : ℕ}
+    (sound : BitsSound ds bits) (divs : ∀ d ∈ ds, d ∣ b)
+    (hb : 0 < b) (bn : b ∣ n) (lt : b < n)
+    (hsig : sigma 1 n = 2*n + E) (test : bits.testBit E = true) : n.Pseudoperfect := by
+  obtain ⟨s, hs, sum⟩ := sound E test
+  have hsub : s ⊆ n.properDivisors := by
+    intro d hd
+    have hd' := divs d (List.mem_toFinset.mp (hs hd))
+    exact Nat.mem_properDivisors.mpr ⟨hd'.trans bn, (Nat.le_of_dvd hb hd').trans_lt lt⟩
+  exact pseudo_of_excess_subset (by omega) hsub sum hsig
 
-/-- The modulus can carry factors from any part of σ(n). If it is coprime
-to the remaining product m, its gcd with the excess is fixed by the prefix b. -/
-theorem excess_gcd {M b m E : ℕ} (hm : m.Coprime M) (h : M ∣ 2*b*m + E) :
-    E.gcd M = (2*b).gcd M := by
-  have eq : E.gcd M = (2*b*m).gcd M := by
-    apply Nat.dvd_antisymm
-    · have hh := dvd_trans (Nat.gcd_dvd_right E M) h
-      exact Nat.dvd_gcd ((Nat.dvd_add_iff_left (Nat.gcd_dvd_left E M)).2 hh)
-        (Nat.gcd_dvd_right E M)
-    · have hh := dvd_trans (Nat.gcd_dvd_right (2*b*m) M) h
-      exact Nat.dvd_gcd ((Nat.dvd_add_iff_right (Nat.gcd_dvd_left (2*b*m) M)).2 hh)
-        (Nat.gcd_dvd_right (2*b*m) M)
-  exact eq.trans (hm.gcd_mul_right_cancel (2*b))
-
-/-- For the last prime to exponent one, the excess and q satisfy an exact
-linear equation. Thus each exceptional excess gives at most one prime. -/
-theorem simple_last_equation {b q E : ℕ} (hp : q.Prime) (hc : b.Coprime q)
-    (hb : b.Deficient) (he : sigma 1 (b*q) = 2*(b*q) + E) :
-    E + (2*b - sigma 1 b)*q = sigma 1 b := by
-  have hb' := sigma_eq b
-  change b.properDivisors.sum id < b at hb
-  have h : sigma 1 b + (2*b - sigma 1 b) = 2*b := by omega
-  rw [sigma_prime_mul b q hp hc] at he
-  nlinarith only [he, congrArg (· * q) h]
-
-
-/-- Given one solution t of the linear congruence for a fixed excess, the
-remaining product lies in its class modulo σ(b)/gcd(σ(b),2b). -/
-theorem tail_residue {b m t E : ℕ} (hb : 0 < b) (hc : b.Coprime m)
-    (hE : sigma 1 (b*m) = 2*b*m + E) (ht : sigma 1 b ∣ 2*b*t + E) :
-    m ≡ t [MOD sigma 1 b / (sigma 1 b).gcd (2*b)] := by
-  have h : sigma 1 b ∣ 2*b*m + E := by
-    rw [← hE, isMultiplicative_sigma.map_mul_of_coprime hc]
-    exact dvd_mul_right _ _
-  exact (Nat.ModEq.add_right_cancel' E
-    ((Nat.modEq_zero_iff_dvd.2 h).trans (Nat.modEq_zero_iff_dvd.2 ht).symm)).cancel_left_div_gcd
-      (sigma_pos 1 b hb.ne')
-
-/-- Below one period, the measured prefix and excess determine the whole
-remaining product. The least residue can also rule out a branch by size. -/
-theorem tail_eq_of_small {b m t E : ℕ} (hb : 0 < b) (hc : b.Coprime m)
-    (hE : sigma 1 (b*m) = 2*b*m + E) (ht : sigma 1 b ∣ 2*b*t + E)
-    (hm : m < sigma 1 b / (sigma 1 b).gcd (2*b)) :
-    m = t % (sigma 1 b / (sigma 1 b).gcd (2*b)) := by
-  rw [← Nat.mod_eq_of_lt hm]
-  exact tail_residue hb hc hE ht
-
+/-- Consecutive prime-power layers have disjoint divisor lists. -/
+theorem next_layer_not_dvd {p b d a : ℕ} (hp : 0 < p) (unit : ¬ p ∣ b) :
+    ¬ d * p^(a+1) ∣ b * p^a := by
+  intro h
+  have hpow : p^(a+1) ∣ b * p^a := (dvd_mul_left _ _).trans h
+  rw [pow_succ'] at hpow
+  exact unit (Nat.dvd_of_mul_dvd_mul_right (Nat.pow_pos hp) hpow)
 end OMA.WeirdEleven
 end
 
 section
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve OMA.WeirdEleven
-namespace OMA.WeirdTen.Low
+/- The small-divisor state remains sound while the factors of the prefix grow. -/
+namespace OMA.WeirdEleven.Replay.Low
 
-/-- The candidate q for exponent one is fixed by the excess. -/
-def singles (b s lo bits : ℕ) : Bool :=
-  (List.range 98).all fun j =>
-    let E := 4*j+2
-    let d := 2*b-s
-    let q := (s-E)/d
-    bits.testBit E || decide (s < E ∨ (s-E)%d ≠ 0 ∨ q < lo ∨ 10^21 ≤ b*q)
+def Valid (b : ℕ) (s : Replay.Low) : Prop :=
+  BitsSound s.ds s.bits ∧ s.ds.Nodup ∧ ∀ d ∈ s.ds, d ∣ b
 
-/-- At exponent at least two primitivity determines the candidate q. -/
-def powers (b s lo bits : ℕ) : Bool :=
-  let q := s/(2*b-s)+1
-  decide (q<lo ∨ 10^21 ≤ b*q^2) ||
-    (List.range 49).all fun e =>
-    let m := b*q^e
-    let z := s*(geom q e)
-    let E := z-2*m
-    decide (e < 2 ∨ 10^21 ≤ m ∨ z ≤ 2*m ∨ 390 < E ∨ E%4 ≠ 2) || bits.testBit E
+theorem valid_initial : Valid 1 initial := by
+  refine ⟨bitsSound_one, by simp [initial], ?_⟩
+  simp [initial]
 
-def last (b s lo bits : ℕ) : Bool := singles b s lo bits && powers b s lo bits
+theorem Valid.mono {b c : ℕ} {s : Replay.Low} (h : Valid b s) (bc : b ∣ c) :
+    Valid c s := ⟨h.1, h.2.1, fun d hd => (h.2.2 d hd).trans bc⟩
 
-private theorem singles_bit {b s lo bits q E : ℕ} (de : s<2*b) (low : lo≤q) (cap : b*q<10^21)
-    (le : E≤390) (md : E%4=2) (eq : E+(2*b-s)*q=s) (h : singles b s lo bits=true) :
-    bits.testBit E=true := by
-  have unit : 0<2*b-s := by omega
-  have diff : s-E=(2*b-s)*q := by omega
-  have comp : (s-E)/(2*b-s)=q := by rw [diff, Nat.mul_div_cancel_left _ unit]
-  have mult : (s-E)%(2*b-s)=0 := by simp [diff]
-  have idx : E/4 ∈ List.range 98 := List.mem_range.mpr (by omega)
-  have num : 4*(E/4)+2=E := by omega
-  simp only [singles,List.all_eq_true] at h
-  specialize h (E/4) idx
-  rw [num] at h
-  simp only [Bool.or_eq_true,decide_eq_true_eq,comp,mult] at h
-  rcases h with h | h
-  · exact h
-  · omega
+theorem Valid.pseudo {b n E : ℕ} {s : Replay.Low} (h : Valid b s)
+    (hb : 0<b) (bn : b∣n) (lt : b<n)
+    (hsig : ArithmeticFunction.sigma 1 n = 2*n+E) (test : s.bits.testBit E = true) :
+    n.Pseudoperfect :=
+  bitsSound_pseudo h.1 h.2.2 hb bn lt hsig test
 
-private theorem powers_bit {b s lo bits q e E : ℕ} (low : lo≤q) (cap : b*q^e<10^21)
-    (le : E≤390) (md : E%4=2) (_pos : 0<E) (ee : 2≤e) (eb : e<49)
-    (qe : q=s/(2*b-s)+1) (eq : s*geom q e = 2*(b*q^e)+E) (h : powers b s lo bits=true) :
-    bits.testBit E=true := by
-  have qp : 0 < q := by
-    rw [qe]
-    exact Nat.succ_pos _
-  have bound2 := (Nat.mul_le_mul_left b (Nat.pow_le_pow_right qp ee)).trans_lt cap
-  have ea : s*geom q e-2*(b*q^e)=E := by omega
-  simp only [powers,←qe,not_lt_of_ge low,not_le_of_gt bound2,false_or,decide_false,
-    Bool.false_or,List.all_eq_true] at h
-  specialize h e (List.mem_range.mpr eb)
-  simp only [Bool.or_eq_true,decide_eq_true_eq,ea] at h
-  rcases h with h | h
-  · omega
-  · exact h
-
-private theorem deficient_of_sigma {b : ℕ} (h : sigma 1 b < 2*b) : b.Deficient := by
-  rw [sigma_one_apply,Nat.sum_divisors_eq_sum_properDivisors_add_self] at h
-  change b.properDivisors.sum id+b < 2*b at h
-  change b.properDivisors.sum id<b
-  omega
-
-theorem last_bit {n E lo q e : ℕ} {pre : List (ℕ×ℕ)} {u : Replay.Low}
-    (f : Actual n (pre++[(q,e)])) (floor : lo≤q) (cap : n<10^21) (le : E≤390)
-    (md : E%4=2) (pos : 0<E) (eq : sigma 1 n=2*n+E)
-    (checked : last (factValue pre) (factSigma pre) lo u.bits = true) : u.bits.testBit E = true := by
-  let b := factValue pre
-  let s := factSigma pre
-  have num : b*q^e=n := by simpa [b,factValue_append_factors,factValue] using f.value
-  have sg : s*geom q e=2*(b*q^e)+E := by
-    rw [num,←eq,f.sigma_eq,factSigma_append]
-    simp [s,factSigma]
-  have hp := f.factors (q,e) (List.mem_append_right _ (.head _))
-  obtain ⟨vp,_,cop⟩ := factValid_append_split f.valid
-  have sEq : sigma 1 b=s := sigmaFact pre vp
-  have ex : e<49 := by
-    have qp := hp.1.two_le
-    have qo := hp.2.1
-    have three : 3≤q := by rcases qo with ⟨k,hk⟩; omega
-    by_contra! large
-    have p := (Nat.pow_le_pow_left three 49).trans
-      (Nat.pow_le_pow_right hp.1.pos large)
-    have bpos := factValue_pos_of_valid vp
-    have bd := p.trans (Nat.le_mul_of_pos_left (q^e) bpos)
-    change 3^49≤b*q^e at bd
-    rw [num] at bd
-    norm_num at bd
-    omega
-  have deficient : s<2*b := f.deficientPrefix (by simp)
-  have bp : b.Deficient := deficient_of_sigma (sEq ▸ deficient)
-  have cp : b.Coprime q := by
-    apply cop.of_dvd_right
-    simp only [factValue,mul_one]
-    exact dvd_pow_self q hp.2.2.ne'
-  simp only [last,Bool.and_eq_true] at checked
-  by_cases one : e=1
-  · subst e
-    rw [pow_one] at num
-    have he : sigma 1 (b*q) = 2*(b*q)+E := by simpa only [num] using eq
-    have hh := simple_last_equation hp.1 cp bp he
-    rw [sEq] at hh
-    exact singles_bit deficient floor (num ▸ cap) le md hh checked.1
-  · have ee : 2≤e := by have := hp.2.2; omega
-    have d1 := f.deficientPartial (u:=1) (by omega : 1<e)
-    simp only [pow_one] at d1
-    have ab : (b*q^e).Abundant := num ▸ f.abundant
-    have qval := last_prime_of_deficient_prefix hp.1 cp bp (deficient_of_sigma d1) ab
-    rw [sEq] at qval
-    exact powers_bit floor (num ▸ cap) le md pos ee ex qval sg checked.2
-
-end OMA.WeirdTen.Low
+end OMA.WeirdEleven.Replay.Low
 end
 
 section
@@ -1497,317 +819,22 @@ namespace OMA.WeirdEleven.Replay
 
 open OMA.WeirdTwelve
 
-/-- An unchecked Euclidean computation. Its single use tests the resulting congruence. -/
-def bezout : ℕ → ℕ → ℕ → ℤ → ℤ → ℤ
-  | 0, _, _, _, _ => 0
-  | k+1, a, b, x, y =>
-    if b = 0 then x else bezout k b (a%b) y (x - (a/b : ℕ)*y)
-
-def negInv (x m : ℕ) : ℕ := (-(bezout 256 x m 1 0) % (m : ℤ)).toNat
+/-- A proposed negative inverse, taking two Euclidean steps at a time.
+Every use checks the congruence before excluding a residue class. -/
+def negInv (x m : ℕ) : ℕ :=
+  Nat.rec (motive := fun _ => ℕ → ℕ → ℕ → ℕ → ℕ)
+    (fun _ _ _ _ => 0) (fun _ step a b u v =>
+      cond (Nat.beq b 0) (Nat.sub m u)
+        (let r := Nat.mod a b
+         cond (Nat.beq r 0) v
+           (let t := Nat.add u (Nat.mul (Nat.div a b) v)
+            step r (Nat.mod b r) t (Nat.add v (Nat.mul (Nat.div b r) t)))))
+    64 x m 1 0
 
 def residueOut (m lo hi r : ℕ) : Bool :=
-  decide (hi < r ∨ r + (hi-r)/m*m < lo)
-
-/-- All multiples e=g*h up to 390 that are 2 mod 4 and not known subset sums must fail. -/
-def scanE (g m k lo hi bits : ℕ) (useResidue : Bool) : ℕ → Bool
-  | 0 => true
-  | h+1 =>
-    let e := g*(h+1)
-    (decide (e%4 ≠ 2) || bits.testBit e ||
-      (useResidue && residueOut m lo hi ((k*(h+1))%m))) &&
-    scanE g m k lo hi bits useResidue h
-
-def closed (b s lo : ℕ) (low : Low) : Bool :=
-  let g := Nat.gcd (2*b) s
-  let m := s/g
-  let x := 2*b/g
-  let hi := (10^21-1)/b
-  if m > hi/8 ∧ 1 < m then
-    let k := negInv x m
-    scanE g m k lo hi low.bits (decide ((x*k+1)%m=0)) (390/g)
-  else scanE g m 0 lo hi low.bits false (390/g)
-
-def replay (sentinel : ℕ) : ℕ → ℕ → ℕ → Low → List ℕ → Bool
-  | 0, _, _, _, _ => false
-  | r+1, b, s, low, ps =>
-    let z := minRest12 sentinel (r+1) ps
-    if cut12 b s z.1 z.2 || closed b s z.1 low then true
-    else if r=0 then false else
-      primes12 sentinel r b s
-        (fun p e x y post => replay sentinel r x y (Low.extend p e low) post) ps
-
-def root (sentinel e : ℕ) (ps : List ℕ) : Bool :=
-  replay sentinel 10 (3^e) ((3^(e+1)-1)/2) (Low.extend 3 e Low.initial) ps
+  !(Nat.ble r hi) || !(Nat.ble lo (Nat.add r (Nat.mul (Nat.div (Nat.sub hi r) m) m)))
 
 end OMA.WeirdEleven.Replay
-end
-
-section
-open OMA.WeirdEleven.Replay
-
-namespace OMA.WeirdEleven
-
-private theorem scanE_at {g period k lo hi bits limit j : ℕ} {useResidue : Bool}
-    (scan : scanE g period k lo hi bits useResidue limit = true)
-    (hp : 0 < j) (hj : j ≤ limit) :
-    (g*j)%4 ≠ 2 ∨ bits.testBit (g*j) = true ∨
-      (useResidue = true ∧ residueOut period lo hi ((k*j)%period) = true) := by
-  induction limit with
-  | zero => omega
-  | succ t ih =>
-    simp only [scanE, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at scan
-    rcases eq_or_lt_of_le hj with he | hl
-    · subst j
-      rcases scan.1 with (bad | bit) | out
-      · exact Or.inl bad
-      · exact Or.inr (Or.inl bit)
-      · exact Or.inr (Or.inr out)
-    · exact ih scan.2 (by omega)
-
-private theorem within_residue {m period lo hi r : ℕ} (hp : 0 < period)
-    (hl : lo ≤ m) (hh : m ≤ hi) (hr : r = m%period) :
-    residueOut period lo hi r = false := by
-  subst r
-  have hq : m%period + m/period*period = m := by
-    rw [Nat.mul_comm]
-    exact Nat.mod_add_div _ _
-  have hmul : (m/period)*period ≤ hi - m%period := by omega
-  have hdiv := (Nat.le_div_iff_mul_le hp).mpr hmul
-  have hlast := Nat.mul_le_mul_right period hdiv
-  simp only [residueOut, decide_eq_false_iff_not, not_or, not_lt]
-  omega
-
-private theorem linear_branch_residue {x m h k period : ℕ}
-    (hleft : period ∣ x*m+h) (hinv : (x*k+1)%period=0) :
-    k*h % period = m % period := by
-  apply (ZMod.natCast_eq_natCast_iff' _ _ _).mp
-  have l := (ZMod.natCast_eq_zero_iff _ period).mpr hleft
-  have r := (ZMod.natCast_eq_zero_iff _ period).mpr (Nat.dvd_of_mod_eq_zero hinv)
-  push_cast at l r ⊢
-  linear_combination (k : ZMod period)*l - (m : ZMod period)*r
-
-/-- A branch closed by scanning all feasible excesses and their congruence classes
-already has a subset-sum bit for the actual excess. -/
-theorem closed_bits {b s m E lo : ℕ} {low : Replay.Low} (hb : 0 < b) (hs : 0 < s)
-    (hdiv : s ∣ 2 * b * m + E) (hl : lo ≤ m) (hc : b * m < 10^21) (hE : E ≤ 390)
-    (hmod : E % 4 = 2) (hm : 0 < E) (h : Replay.closed b s lo low = true) :
-    low.bits.testBit E = true := by
-  let g := Nat.gcd (2*b) s
-  let period := s/g
-  let x := 2*b/g
-  let hi := (10^21-1)/b
-  have hg : 0 < g := Nat.gcd_pos_of_pos_right _ hs
-  have gs : g ∣ s := Nat.gcd_dvd_right _ _
-  have gb : g ∣ 2*b := Nat.gcd_dvd_left _ _
-  have ge : g ∣ E := (Nat.dvd_add_iff_right (dvd_mul_of_dvd_left gb m)).mpr
-    (gs.trans hdiv)
-  obtain ⟨j,hj⟩ := ge
-  have jpos : 0 < j := by
-    apply Nat.pos_of_ne_zero
-    intro zero
-    rw [zero, mul_zero] at hj
-    exact hm.ne' hj
-  have jbound : j ≤ 390/g := (Nat.le_div_iff_mul_le hg).mpr (by simpa [hj, Nat.mul_comm] using hE)
-  have sg : g*period = s := Nat.mul_div_cancel' gs
-  have bg : g*x = 2*b := Nat.mul_div_cancel' gb
-  have pm : 0 < period := by
-    apply Nat.pos_of_ne_zero
-    intro zero
-    rw [zero, mul_zero] at sg
-    exact hs.ne sg
-  have maxm : m ≤ hi := (Nat.le_div_iff_mul_le hb).mpr <| by
-    rw [Nat.mul_comm]
-    omega
-  have div' : period ∣ x*m+j := by
-    have d : g*period ∣ g*(x*m+j) := by
-      rw [sg, Nat.mul_add, ← Nat.mul_assoc, bg, ← hj]
-      exact hdiv
-    exact Nat.dvd_of_mul_dvd_mul_left hg d
-  have finish (k : ℕ) (u : Bool) (good : u = true → (x*k+1)%period = 0)
-      (pass : scanE g period k lo hi low.bits u (390/g) = true) :
-      low.bits.testBit E = true := by
-    rcases scanE_at pass jpos jbound with excluded | bit | ⟨used, outside⟩
-    · exact (excluded (hj ▸ hmod)).elim
-    · simpa [hj] using bit
-    · have eq := linear_branch_residue div' (good used)
-      rw [within_residue pm hl maxm eq] at outside
-      contradiction
-  change (if period > hi/8 ∧ 1 < period then
-    scanE g period (negInv x period) lo hi low.bits
-      (decide ((x*negInv x period+1)%period = 0)) (390/g)
-    else scanE g period 0 lo hi low.bits false (390/g)) = true at h
-  split at h
-  · exact finish (negInv x period) _ (fun checked => of_decide_eq_true checked) h
-  · exact finish 0 false (by simp) h
-
-end OMA.WeirdEleven
-end
-
-section
-namespace OMA.WeirdEleven.Replay.Paired
-
-/-- Bit e of the lookup is present exactly for a multiple of g which is 2 modulo 4,
-between 2 and 390. The fast path only uses the forward membership implication. -/
-private def mask (g : ℕ) : ℕ :=
-  if g % 4 = 0 ∨ 390 < g then 0 else
-    let first := if g % 2 = 0 then g else 2*g
-    let step := 2*first
-    let count := (390+step-first)/step
-    (((1 <<< (step*count)) - 1) / ((1 <<< step) - 1)) <<< first
-
-private theorem mask_table : ∀ a : Fin 390, ∀ b : Fin (390/(a.val+1)+1),
-    (a.val+1)*b.val % 4 = 2 → (mask (a.val+1)).testBit ((a.val+1)*b.val) = true := by
-  decide +kernel
-
-private theorem mask_hits {g j : ℕ} (hg : 0 < g) (hj : j ≤ 390/g)
-    (hm : g*j % 4 = 2) : (mask g).testBit (g*j) = true := by
-  have jp : 0 < j := by
-    by_contra! h
-    have : j = 0 := by omega
-    simp_all
-  have gt : g ≤ 390 := (Nat.le_mul_of_pos_right g jp).trans <| by
-    simpa [Nat.mul_comm] using (Nat.le_div_iff_mul_le hg).mp hj
-  let a : Fin 390 := ⟨g-1,by omega⟩
-  have ag : a.val+1 = g := by dsimp [a]; omega
-  let b : Fin (390/(a.val+1)+1) := ⟨j,by rw [ag]; omega⟩
-  have h := mask_table a b
-  simpa only [ag, b] using h (by simpa only [ag,b] using hm)
-
-private theorem scan_covered (g period k lo hi bits : ℕ) (u : Bool) {t : ℕ}
-    (bound : t ≤ 390/g) (hmask : bits &&& mask g = mask g) :
-    scanE g period k lo hi bits u t = true := by
-  induction t with
-  | zero => rfl
-  | succ t ih =>
-    rw [scanE, Bool.and_eq_true]
-    refine ⟨?_,ih (by omega)⟩
-    by_cases hm : g*(t+1)%4 = 2
-    · have hg : 0 < g := by
-        by_contra! h
-        have : g = 0 := by omega
-        simp_all
-      have hit := mask_hits hg bound hm
-      have test := congrArg (fun n : ℕ => n.testBit (g*(t+1))) hmask
-      simp only [Nat.testBit_and,hit,Bool.and_true] at test
-      simp [test]
-    · simp [hm]
-
-/-- Only compute a modular inverse or check individual excesses when the mask
-has a bit that the subset-sum search has not already covered. -/
-def closed (b s lo : ℕ) (low : Low) : Bool :=
-  let g := (2*b).gcd s
-  let wanted := mask g
-  if (low.bits &&& wanted) == wanted then true else Replay.closed b s lo low
-
-theorem closed_eq (b s lo : ℕ) (low : Low) :
-    closed b s lo low = Replay.closed b s lo low := by
-  dsimp only [closed]
-  split
-  · rename_i h
-    have cover := beq_iff_eq.mp h
-    dsimp only [Replay.closed]
-    split <;> exact (scan_covered _ _ _ _ _ _ _ le_rfl cover).symm
-  · rfl
-
-theorem closed_bits {b s m E lo : ℕ} {low : Low} (hb : 0 < b) (hs : 0 < s)
-    (hd : s ∣ 2*b*m+E) (hl : lo ≤ m) (hc : b*m < 10^21) (he : E ≤ 390)
-    (hmod : E%4 = 2) (hm : 0 < E) (h : closed b s lo low = true) :
-    low.bits.testBit E = true :=
-  OMA.WeirdEleven.closed_bits hb hs hd hl hc he hmod hm ((closed_eq ..).symm.trans h)
-
-
-private def firstTest (g m k lo hi bits : ℕ) (u : Bool) : Bool :=
-  decide (g%4 ≠ 2) || bits.testBit g || (u && residueOut m lo hi (k%m))
-
-private theorem scan_one (g period k lo hi bits : ℕ) (u : Bool) {t : ℕ}
-    (hg : 0 < g) (ht : 0 < t) (bound : t ≤ 390/g)
-    (hmask : (bits ||| (1 <<< g)) &&& mask g = mask g) :
-    scanE g period k lo hi bits u t = firstTest g period k lo hi bits u := by
-  induction t with
-  | zero => omega
-  | succ t ih =>
-    cases t with
-    | zero => simp [scanE,firstTest]
-    | succ t =>
-      rw [scanE]
-      have ok : (g*(t+1+1))%4 ≠ 2 ∨ bits.testBit (g*(t+1+1)) = true := by
-        by_cases hm : (g*(t+1+1))%4 = 2
-        · right
-          have hit := mask_hits hg bound hm
-          have hdiff : g ≠ g*(t+1+1) := by
-            have h := Nat.mul_lt_mul_of_pos_left (show 1<t+1+1 by omega) hg
-            simpa using h.ne
-          have test := congrArg (fun w : ℕ => w.testBit (g*(t+1+1))) hmask
-          simpa [Nat.testBit_and, Nat.testBit_or, Nat.shiftLeft_eq, hdiff, hit] using test
-        · exact Or.inl hm
-      have skip : (decide (g * (t+1+1) % 4 ≠ 2) || bits.testBit (g*(t+1+1)) ||
-          (u && residueOut period lo hi (k*(t+1+1)%period))) = true := by
-        rcases ok with hm | hb
-        · simp [hm]
-        · simp [hb]
-      rw [skip, Bool.true_and]
-      exact ih (by omega) (by omega)
-
-private def scanQuick (g period k lo hi bits : ℕ) (u : Bool) : Bool :=
-  let wanted := mask g
-  if bits &&& wanted == wanted then true
-  else if g ≤ 390 ∧ 0 < g ∧ ((bits ||| (1 <<< g)) &&& wanted == wanted) then
-    firstTest g period k lo hi bits u
-  else scanE g period k lo hi bits u (390/g)
-
-private theorem scanQuick_eq (g period k lo hi bits : ℕ) (u : Bool) :
-    scanQuick g period k lo hi bits u = scanE g period k lo hi bits u (390/g) := by
-  dsimp only [scanQuick]
-  split
-  · rename_i h
-    exact (scan_covered _ _ _ _ _ _ _ le_rfl (beq_iff_eq.mp h)).symm
-  · split
-    · rename_i h
-      exact (scan_one _ _ _ _ _ _ _ h.2.1 (Nat.div_pos h.1 h.2.1) le_rfl
-        (beq_iff_eq.mp h.2.2)).symm
-    · rfl
-
-private def pairBez : ℕ → ℕ → ℕ → ℕ → ℕ → ℤ
-  | 0, _, _, _, _ => 0
-  | k+1, a, b, u, v =>
-    if b = 0 then (u : ℤ) else
-    let r := a%b
-    if r = 0 then -(v : ℤ) else
-    let t := u + (a/b)*v
-    pairBez k r (b%r) t (v+(b/r)*t)
-
-private theorem pairBez_eq (k a b u v : ℕ) :
-    pairBez k a b u v = bezout (2*k) a b u (-(v : ℤ)) := by
-  induction k generalizing a b u v with
-  | zero => rfl
-  | succ k ih =>
-    by_cases hb : b=0
-    · simp [pairBez,bezout,Nat.mul_succ,hb]
-    by_cases hr : a%b=0
-    · simp [pairBez,bezout,Nat.mul_succ,hb,hr]
-    simp only [pairBez,bezout,Nat.mul_succ,if_neg hb,if_neg hr,ih]
-    push_cast
-    ring_nf
-
-private def pairedInv (x m : ℕ) : ℕ :=
-  (-(pairBez 128 x m 1 0) % (m : ℤ)).toNat
-
-private theorem pairedInv_eq (x m : ℕ) : pairedInv x m = negInv x m := by
-  simp [pairedInv,negInv,pairBez_eq]
-
-def closed1 (b s lo : ℕ) (low : Low) : Bool :=
-  let g := (2*b).gcd s
-  let m := s/g
-  let hi := (10^21-1)/b
-  if m > hi/8 ∧ 1 < m then
-    let k := pairedInv (2*b/g) m
-    scanQuick g m k lo hi low.bits (decide ((2*b/g*k+1)%m=0))
-  else scanQuick g m 0 lo hi low.bits false
-
-theorem closed1_eq (b s lo : ℕ) (low : Low) : closed1 b s lo low = Replay.closed b s lo low := by
-  simp only [closed1,Replay.closed,scanQuick_eq,pairedInv_eq]
-
-end OMA.WeirdEleven.Replay.Paired
 end
 
 section
@@ -1847,26 +874,11 @@ def primesGuard (sentinel r k s : ℕ) (guard : Bool)
       (powers12 k s p z.1 (fun e x y => step p e x y ps) 48 0 1 1 &&
        primesGuard sentinel r k s guard step ps)
 
-def run (sentinel : ℕ) : ℕ → ℕ → ℕ → Replay.Low → List ℕ → Bool
-  | 0, _, _, _, _ => false
-  | r+1, b, s, low, ps =>
-    let z := minRest12 sentinel (r+1) ps
-    if cut12 b s z.1 z.2 || Replay.Paired.closed1 b s z.1 low then true
-    else if r=0 then last b s z.1 low.bits
-    else if r=1 then primesGuard sentinel 1 b s (overflow b s sentinel low.bits)
-      (fun p e x y post => run sentinel r x y (Replay.Low.extend p e low) post) ps
-    else primes12 sentinel r b s
-      (fun p e x y post => run sentinel r x y (Replay.Low.extend p e low) post) ps
-
-def root (sentinel e : ℕ) (ps : List ℕ) : Bool :=
-  run sentinel 9 (3^e) ((3^(e+1)-1)/2) (Replay.Low.extend 3 e Replay.Low.initial) ps
-
 end OMA.WeirdTen.Low
 end
 
 section
 open OMA.WeirdSeven OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
-open OMA.WeirdTen.Low (last overflow primesGuard)
 namespace OMA.WeirdTen.Narrow
 def addOne (state : Low) (d : ℕ) : Low :=
   if d ≤ 78 then ⟨d :: state.ds, (state.bits ||| (state.bits <<< d)) % 2^79⟩ else state
@@ -1878,216 +890,43 @@ def stages (p : ℕ) (base : Low) : ℕ → Low
   | 0 => base
   | e+1 => addLayer (p^(e+1)) base (stages p base e)
 
+/-- We only need some divisors, so powers above the bit-mask bound can be omitted.
+For a large new prime it suffices to add that prime alone. -/
 def extend (p e : ℕ) (base : Low) : Low :=
-  if 78 < p then base else stages p base e
+  if 78 < p then base else
+    if 26 < p ∧ 0 < e then addOne base p else
+    stages p base (min e (if p ≤ 3 then 3 else if p ≤ 7 then 2 else 1))
 
-def plain (b s lo : ℕ) (low : Low) : Bool :=
-  let g := Nat.gcd (2*b) s
-  let m := s/g
-  let x := 2*b/g
-  let hi := (10^21-1)/b
-  if m > hi/8 ∧ 1 < m then
-    let k := negInv x m
-    scanE g m k lo hi low.bits (decide ((x*k+1)%m=0)) (78/g)
-  else scanE g m 0 lo hi low.bits false (78/g)
-
-private def mask (g : ℕ) : ℕ :=
-  if g % 4 = 0 ∨ 78 < g then 0 else
-    let first := if g % 2 = 0 then g else 2*g
-    let step := 2*first
-    let count := (78+step-first)/step
-    (((1 <<< (step*count)) - 1) / ((1 <<< step) - 1)) <<< first
-
-private theorem mask_table : ∀ a : Fin 78, ∀ b : Fin (78/(a.val+1)+1),
-    (a.val+1)*b.val % 4 = 2 → (mask (a.val+1)).testBit ((a.val+1)*b.val) = true := by
-  decide +kernel
-
-private theorem mask_hits {g j : ℕ} (hg : 0 < g) (hj : j ≤ 78/g)
-    (hm : g*j % 4 = 2) : (mask g).testBit (g*j) = true := by
-  have jp : 0 < j := by
-    by_contra! h
-    have : j = 0 := by omega
-    simp_all
-  have gt : g ≤ 78 := (Nat.le_mul_of_pos_right g jp).trans <| by
-    simpa [Nat.mul_comm] using (Nat.le_div_iff_mul_le hg).mp hj
-  let a : Fin 78 := ⟨g-1,by omega⟩
-  have ag : a.val+1 = g := by dsimp [a]; omega
-  let b : Fin (78/(a.val+1)+1) := ⟨j,by rw [ag]; omega⟩
-  have h := mask_table a b
-  simpa only [ag, b] using h (by simpa only [ag,b] using hm)
-
-private theorem scan_covered (g period k lo hi bits : ℕ) (u : Bool) {t : ℕ}
-    (bound : t ≤ 78/g) (hmask : bits &&& mask g = mask g) :
-    scanE g period k lo hi bits u t = true := by
-  induction t with
-  | zero => rfl
-  | succ t ih =>
-    rw [scanE, Bool.and_eq_true]
-    refine ⟨?_,ih (by omega)⟩
-    by_cases hm : g*(t+1)%4 = 2
-    · have hg : 0 < g := by
-        by_contra! h
-        have : g = 0 := by omega
-        simp_all
-      have hit := mask_hits hg bound hm
-      have test := congrArg (fun n : ℕ => n.testBit (g*(t+1))) hmask
-      simp only [Nat.testBit_and,hit,Bool.and_true] at test
-      simp [test]
-    · simp [hm]
-
-private def firstTest (g m k lo hi bits : ℕ) (u : Bool) : Bool :=
-  decide (g%4 ≠ 2) || bits.testBit g || (u && residueOut m lo hi (k%m))
-
-private theorem scan_one (g period k lo hi bits : ℕ) (u : Bool) {t : ℕ}
-    (hg : 0 < g) (ht : 0 < t) (bound : t ≤ 78/g)
-    (hmask : (bits ||| (1 <<< g)) &&& mask g = mask g) :
-    scanE g period k lo hi bits u t = firstTest g period k lo hi bits u := by
-  induction t with
-  | zero => omega
-  | succ t ih =>
-    cases t with
-    | zero => simp [scanE,firstTest]
-    | succ t =>
-      rw [scanE]
-      have ok : (g*(t+1+1))%4 ≠ 2 ∨ bits.testBit (g*(t+1+1)) = true := by
-        by_cases hm : (g*(t+1+1))%4 = 2
-        · right
-          have hit := mask_hits hg bound hm
-          have hdiff : g ≠ g*(t+1+1) := by
-            have h := Nat.mul_lt_mul_of_pos_left (show 1<t+1+1 by omega) hg
-            simpa using h.ne
-          have test := congrArg (fun w : ℕ => w.testBit (g*(t+1+1))) hmask
-          simpa [Nat.testBit_and, Nat.testBit_or, Nat.shiftLeft_eq, hdiff, hit] using test
-        · exact Or.inl hm
-      have skip : (decide (g * (t+1+1) % 4 ≠ 2) || bits.testBit (g*(t+1+1)) ||
-          (u && residueOut period lo hi (k*(t+1+1)%period))) = true := by
-        rcases ok with hm | hb
-        · simp [hm]
-        · simp [hb]
-      rw [skip, Bool.true_and]
-      exact ih (by omega) (by omega)
-
-private def scanQuick (g period k lo hi bits : ℕ) (u : Bool) : Bool :=
-  let wanted := mask g
-  if bits &&& wanted == wanted then true
-  else if g ≤ 78 ∧ 0 < g ∧ ((bits ||| (1 <<< g)) &&& wanted == wanted) then
-    firstTest g period k lo hi bits u
-  else scanE g period k lo hi bits u (78/g)
-
-private theorem scanQuick_eq (g period k lo hi bits : ℕ) (u : Bool) :
-    scanQuick g period k lo hi bits u = scanE g period k lo hi bits u (78/g) := by
-  dsimp only [scanQuick]
-  split
-  · rename_i h
-    exact (scan_covered _ _ _ _ _ _ _ le_rfl (beq_iff_eq.mp h)).symm
-  · split
-    · rename_i h
-      exact (scan_one _ _ _ _ _ _ _ h.2.1 (Nat.div_pos h.1 h.2.1) le_rfl
-        (beq_iff_eq.mp h.2.2)).symm
-    · rfl
-
-private def pairBez : ℕ → ℕ → ℕ → ℕ → ℕ → ℤ
-  | 0, _, _, _, _ => 0
-  | k+1, a, b, u, v =>
-    if b = 0 then (u : ℤ) else
-    let r := a%b
-    if r = 0 then -(v : ℤ) else
-    let t := u + (a/b)*v
-    pairBez k r (b%r) t (v+(b/r)*t)
-
-private theorem pairBez_eq (k a b u v : ℕ) :
-    pairBez k a b u v = bezout (2*k) a b u (-(v : ℤ)) := by
-  induction k generalizing a b u v with
-  | zero => rfl
-  | succ k ih =>
-    by_cases hb : b=0
-    · simp [pairBez,bezout,Nat.mul_succ,hb]
-    by_cases hr : a%b=0
-    · simp [pairBez,bezout,Nat.mul_succ,hb,hr]
-    simp only [pairBez,bezout,Nat.mul_succ,if_neg hb,if_neg hr,ih]
-    push_cast
-    ring_nf
-
-private def pairedInv (x m : ℕ) : ℕ :=
-  (-(pairBez 128 x m 1 0) % (m : ℤ)).toNat
-
-private theorem pairedInv_eq (x m : ℕ) : pairedInv x m = negInv x m := by
-  simp [pairedInv,negInv,pairBez_eq]
-
-def closed1 (b s lo : ℕ) (low : Low) : Bool :=
-  let g := (2*b).gcd s
-  let m := s/g
-  let hi := (10^21-1)/b
-  if m > hi/8 ∧ 1 < m then
-    let k := pairedInv (2*b/g) m
-    scanQuick g m k lo hi low.bits (decide ((2*b/g*k+1)%m=0))
-  else scanQuick g m 0 lo hi low.bits false
-
-theorem closed1_eq (b s lo : ℕ) (low : Low) : closed1 b s lo low = plain b s lo low := by
-  simp only [closed1,plain,scanQuick_eq,pairedInv_eq]
-
-def singles (b s lo bits : ℕ) : Bool :=
-  (List.range 20).all fun j =>
-    let E := 4*j+2
-    let d := 2*b-s
-    let q := (s-E)/d
-    bits.testBit E || decide (s < E ∨ (s-E)%d ≠ 0 ∨ q < lo ∨ 10^21 ≤ b*q)
-
-/-- At exponent at least two primitivity determines the candidate q. -/
-def powers (b s lo bits : ℕ) : Bool :=
-  let q := s/(2*b-s)+1
-  decide (q<lo ∨ 10^21 ≤ b*q^2) ||
-    (List.range 49).all fun e =>
-    let m := b*q^e
-    let z := s*(geom q e)
-    let E := z-2*m
-    decide (e < 2 ∨ 10^21 ≤ m ∨ z ≤ 2*m ∨ 78 < E ∨ E%4 ≠ 2) || bits.testBit E
-
-def last (b s lo bits : ℕ) : Bool := singles b s lo bits && powers b s lo bits
-
-def run (sentinel : ℕ) : ℕ → ℕ → ℕ → Replay.Low → List ℕ → Bool
-  | 0, _, _, _, _ => false
-  | r+1, b, s, low, ps =>
-    let z := minRest12 sentinel (r+1) ps
-    if cut12 b s z.1 z.2 || closed1 b s z.1 low then true
-    else if r=0 then last b s z.1 low.bits
-    else if r=1 then primesGuard sentinel 1 b s (overflow b s sentinel low.bits)
-      (fun p e x y post => run sentinel r x y (extend p e low) post) ps
-    else primes12 sentinel r b s
-      (fun p e x y post => run sentinel r x y (extend p e low) post) ps
-
-def root (sentinel e : ℕ) (ps : List ℕ) : Bool :=
-  run sentinel 9 (3^e) ((3^(e+1)-1)/2) (extend 3 e Replay.Low.initial) ps
+/-- A final prime to the first power forces s mod (2*b-s) ≤ E.
+At higher exponents the prime is determined, and its square must have
+excess at most E by primitivity. -/
+def early (b s : ℕ) : Bool :=
+  let d := Nat.sub (Nat.mul 2 b) s
+  let q := Nat.add (Nat.div s d) 1
+  let z := Nat.mul q q
+  Nat.ble 79 (Nat.mod s d) &&
+    Nat.ble (Nat.add (Nat.mul (Nat.mul 2 b) z) 79)
+      (Nat.mul s (Nat.add (Nat.add z q) 1))
 
 end OMA.WeirdTen.Narrow
 end
 
 section
 namespace OMA.WeirdEleven.Replay
-open OMA.WeirdSeven.H3
+open OMA.WeirdSeven.PrimeAtlas
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def factorialBound : ℕ := 380892263763056972698595524350736933545970238573408427883655838887865527498969322620843829924502074302514052524979028027751108334657896696442372994639480443832950613971571859528835715269633083149369445271480789636247481797836800000000000000000000000000000000000
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private theorem factorialBound_eq : factorialBound = Nat.factorial 149 := by decide +kernel
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def primeFilter (n : ℕ) : Bool :=
   if n ≤ 149 then decide n.Prime else n.gcd factorialBound == 1
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private theorem primeFilter_of_prime {p : ℕ} (hp : p.Prime) : primeFilter p = true := by
   by_cases h : p ≤ 149
   · simp [primeFilter, h, hp]
   simp only [primeFilter, h, if_false, beq_iff_eq, factorialBound_eq]
   exact hp.coprime_iff_not_dvd.mpr (fun hd => h (hp.dvd_factorial.mp hd))
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private theorem atlasRange (a k : ℕ) : Atlas a (a+k) ((List.range' a k).filter primeFilter) := by
   refine ⟨by omega, ?_, ?_, ?_⟩
   · intro p hp hl hh
@@ -2096,8 +935,6 @@ private theorem atlasRange (a k : ℕ) : Atlas a (a+k) ((List.range' a k).filter
   · intro p hp
     exact List.mem_range'_1.mp (List.mem_filter.mp hp).1
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private theorem atlasJoin {a b c : ℕ} {xs ys : List ℕ}
     (left : Atlas a b xs) (right : Atlas b c ys) : Atlas a c (xs++ys) := by
   refine ⟨left.le_sentinel.trans right.le_sentinel, ?_, ?_, ?_⟩
@@ -2112,309 +949,221 @@ private theorem atlasJoin {a b c : ℕ} {xs ys : List ℕ}
     · exact ⟨(left.bounds p h).1, (left.bounds p h).2.trans_le right.le_sentinel⟩
     · exact ⟨left.le_sentinel.trans (right.bounds p h).1, (right.bounds p h).2⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part0 : List ℕ := [5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert0 : Atlas 4 431 part0 := by
+/- The large finite certificates are stored in PLift so each data declaration
+contains an actual proof. The later theorems use its down projection.
+The large Boolean tests still use decide +kernel. -/
+set_option maxRecDepth 10000 in
+private def cert0 : PLift (Atlas 4 431 part0) := ⟨by
   have h : part0 = (List.range' 4 427).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 4 427
+  exact atlasRange 4 427⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part1 : List ℕ := [431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541, 547, 557, 563, 569, 571, 577, 587, 593, 599, 601, 607, 613, 617, 619, 631, 641, 643, 647, 653, 659, 661, 673, 677, 683, 691, 701, 709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797, 809, 811, 821, 823, 827, 829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929, 937, 941, 947, 953]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert1 : Atlas 431 967 part1 := by
+set_option maxRecDepth 10000 in
+private def cert1 : PLift (Atlas 431 967 part1) := ⟨by
   have h : part1 = (List.range' 431 536).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 431 536
+  exact atlasRange 431 536⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part2 : List ℕ := [967, 971, 977, 983, 991, 997, 1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049, 1051, 1061, 1063, 1069, 1087, 1091, 1093, 1097, 1103, 1109, 1117, 1123, 1129, 1151, 1153, 1163, 1171, 1181, 1187, 1193, 1201, 1213, 1217, 1223, 1229, 1231, 1237, 1249, 1259, 1277, 1279, 1283, 1289, 1291, 1297, 1301, 1303, 1307, 1319, 1321, 1327, 1361, 1367, 1373, 1381, 1399, 1409, 1423, 1427, 1429, 1433, 1439, 1447, 1451, 1453, 1459, 1471, 1481, 1483, 1487, 1489, 1493, 1499, 1511, 1523, 1531]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert2 : Atlas 967 1543 part2 := by
+set_option maxRecDepth 10000 in
+private def cert2 : PLift (Atlas 967 1543 part2) := ⟨by
   have h : part2 = (List.range' 967 576).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 967 576
+  exact atlasRange 967 576⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part3 : List ℕ := [1543, 1549, 1553, 1559, 1567, 1571, 1579, 1583, 1597, 1601, 1607, 1609, 1613, 1619, 1621, 1627, 1637, 1657, 1663, 1667, 1669, 1693, 1697, 1699, 1709, 1721, 1723, 1733, 1741, 1747, 1753, 1759, 1777, 1783, 1787, 1789, 1801, 1811, 1823, 1831, 1847, 1861, 1867, 1871, 1873, 1877, 1879, 1889, 1901, 1907, 1913, 1931, 1933, 1949, 1951, 1973, 1979, 1987, 1993, 1997, 1999, 2003, 2011, 2017, 2027, 2029, 2039, 2053, 2063, 2069, 2081, 2083, 2087, 2089, 2099, 2111, 2113, 2129, 2131, 2137]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert3 : Atlas 1543 2141 part3 := by
+set_option maxRecDepth 10000 in
+private def cert3 : PLift (Atlas 1543 2141 part3) := ⟨by
   have h : part3 = (List.range' 1543 598).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 1543 598
+  exact atlasRange 1543 598⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part4 : List ℕ := [2141, 2143, 2153, 2161, 2179, 2203, 2207, 2213, 2221, 2237, 2239, 2243, 2251, 2267, 2269, 2273, 2281, 2287, 2293, 2297, 2309, 2311, 2333, 2339, 2341, 2347, 2351, 2357, 2371, 2377, 2381, 2383, 2389, 2393, 2399, 2411, 2417, 2423, 2437, 2441, 2447, 2459, 2467, 2473, 2477, 2503, 2521, 2531, 2539, 2543, 2549, 2551, 2557, 2579, 2591, 2593, 2609, 2617, 2621, 2633, 2647, 2657, 2659, 2663, 2671, 2677, 2683, 2687, 2689, 2693, 2699, 2707, 2711, 2713, 2719, 2729, 2731, 2741, 2749, 2753]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert4 : Atlas 2141 2767 part4 := by
+set_option maxRecDepth 10000 in
+private def cert4 : PLift (Atlas 2141 2767 part4) := ⟨by
   have h : part4 = (List.range' 2141 626).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 2141 626
+  exact atlasRange 2141 626⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part5 : List ℕ := [2767, 2777, 2789, 2791, 2797, 2801, 2803, 2819, 2833, 2837, 2843, 2851, 2857, 2861, 2879, 2887, 2897, 2903, 2909, 2917, 2927, 2939, 2953, 2957, 2963, 2969, 2971, 2999, 3001, 3011, 3019, 3023, 3037, 3041, 3049, 3061, 3067, 3079, 3083, 3089, 3109, 3119, 3121, 3137, 3163, 3167, 3169, 3181, 3187, 3191, 3203, 3209, 3217, 3221, 3229, 3251, 3253, 3257, 3259, 3271, 3299, 3301, 3307, 3313, 3319, 3323, 3329, 3331, 3343, 3347, 3359, 3361, 3371, 3373, 3389, 3391, 3407, 3413, 3433, 3449]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert5 : Atlas 2767 3457 part5 := by
+set_option maxRecDepth 10000 in
+private def cert5 : PLift (Atlas 2767 3457 part5) := ⟨by
   have h : part5 = (List.range' 2767 690).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 2767 690
+  exact atlasRange 2767 690⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part6 : List ℕ := [3457, 3461, 3463, 3467, 3469, 3491, 3499, 3511, 3517, 3527, 3529, 3533, 3539, 3541, 3547, 3557, 3559, 3571, 3581, 3583, 3593, 3607, 3613, 3617, 3623, 3631, 3637, 3643, 3659, 3671, 3673, 3677, 3691, 3697, 3701, 3709, 3719, 3727, 3733, 3739, 3761, 3767, 3769, 3779, 3793, 3797, 3803, 3821, 3823, 3833, 3847, 3851, 3853, 3863, 3877, 3881, 3889, 3907, 3911, 3917, 3919, 3923, 3929, 3931, 3943, 3947, 3967, 3989, 4001, 4003, 4007, 4013, 4019, 4021, 4027, 4049, 4051, 4057, 4073, 4079]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert6 : Atlas 3457 4091 part6 := by
+set_option maxRecDepth 10000 in
+private def cert6 : PLift (Atlas 3457 4091 part6) := ⟨by
   have h : part6 = (List.range' 3457 634).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 3457 634
+  exact atlasRange 3457 634⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part7 : List ℕ := [4091, 4093, 4099, 4111, 4127, 4129, 4133, 4139, 4153, 4157, 4159, 4177, 4201, 4211, 4217, 4219, 4229, 4231, 4241, 4243, 4253, 4259, 4261, 4271, 4273, 4283, 4289, 4297, 4327, 4337, 4339, 4349, 4357, 4363, 4373, 4391, 4397, 4409, 4421, 4423, 4441, 4447, 4451, 4457, 4463, 4481, 4483, 4493, 4507, 4513, 4517, 4519, 4523, 4547, 4549, 4561, 4567, 4583, 4591, 4597, 4603, 4621, 4637, 4639, 4643, 4649, 4651, 4657, 4663, 4673, 4679, 4691, 4703, 4721, 4723, 4729, 4733, 4751, 4759, 4783]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert7 : Atlas 4091 4787 part7 := by
+set_option maxRecDepth 10000 in
+private def cert7 : PLift (Atlas 4091 4787 part7) := ⟨by
   have h : part7 = (List.range' 4091 696).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 4091 696
+  exact atlasRange 4091 696⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part8 : List ℕ := [4787, 4789, 4793, 4799, 4801, 4813, 4817, 4831, 4861, 4871, 4877, 4889, 4903, 4909, 4919, 4931, 4933, 4937, 4943, 4951, 4957, 4967, 4969, 4973, 4987, 4993, 4999, 5003, 5009, 5011, 5021, 5023, 5039, 5051, 5059, 5077, 5081, 5087, 5099, 5101, 5107, 5113, 5119, 5147, 5153, 5167, 5171, 5179, 5189, 5197, 5209, 5227, 5231, 5233, 5237, 5261, 5273, 5279, 5281, 5297, 5303, 5309, 5323, 5333, 5347, 5351, 5381, 5387, 5393, 5399, 5407, 5413, 5417, 5419, 5431, 5437, 5441, 5443, 5449, 5471]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert8 : Atlas 4787 5477 part8 := by
+set_option maxRecDepth 10000 in
+private def cert8 : PLift (Atlas 4787 5477 part8) := ⟨by
   have h : part8 = (List.range' 4787 690).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 4787 690
+  exact atlasRange 4787 690⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part9 : List ℕ := [5477, 5479, 5483, 5501, 5503, 5507, 5519, 5521, 5527, 5531, 5557, 5563, 5569, 5573, 5581, 5591, 5623, 5639, 5641, 5647, 5651, 5653, 5657, 5659, 5669, 5683, 5689, 5693, 5701, 5711, 5717, 5737, 5741, 5743, 5749, 5779, 5783, 5791, 5801, 5807, 5813, 5821, 5827, 5839, 5843, 5849, 5851, 5857, 5861, 5867, 5869, 5879, 5881, 5897, 5903, 5923, 5927, 5939, 5953, 5981, 5987, 6007, 6011, 6029, 6037, 6043, 6047, 6053, 6067, 6073, 6079, 6089, 6091, 6101, 6113, 6121, 6131, 6133, 6143, 6151]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert9 : Atlas 5477 6163 part9 := by
+set_option maxRecDepth 10000 in
+private def cert9 : PLift (Atlas 5477 6163 part9) := ⟨by
   have h : part9 = (List.range' 5477 686).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 5477 686
+  exact atlasRange 5477 686⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part10 : List ℕ := [6163, 6173, 6197, 6199, 6203, 6211, 6217, 6221, 6229, 6247, 6257, 6263, 6269, 6271, 6277, 6287, 6299, 6301, 6311, 6317, 6323, 6329, 6337, 6343, 6353, 6359, 6361, 6367, 6373, 6379, 6389, 6397, 6421, 6427, 6449, 6451, 6469, 6473, 6481, 6491, 6521, 6529, 6547, 6551, 6553, 6563, 6569, 6571, 6577, 6581, 6599, 6607, 6619, 6637, 6653, 6659, 6661, 6673, 6679, 6689, 6691, 6701, 6703, 6709, 6719, 6733, 6737, 6761, 6763, 6779, 6781, 6791, 6793, 6803, 6823, 6827, 6829, 6833, 6841, 6857]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert10 : Atlas 6163 6863 part10 := by
+set_option maxRecDepth 10000 in
+private def cert10 : PLift (Atlas 6163 6863 part10) := ⟨by
   have h : part10 = (List.range' 6163 700).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 6163 700
+  exact atlasRange 6163 700⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part11 : List ℕ := [6863, 6869, 6871, 6883, 6899, 6907, 6911, 6917, 6947, 6949, 6959, 6961, 6967, 6971, 6977, 6983, 6991, 6997, 7001, 7013, 7019, 7027, 7039, 7043, 7057, 7069, 7079, 7103, 7109, 7121, 7127, 7129, 7151, 7159, 7177, 7187, 7193, 7207, 7211, 7213, 7219, 7229, 7237, 7243, 7247, 7253, 7283, 7297, 7307, 7309, 7321, 7331, 7333, 7349, 7351, 7369, 7393, 7411, 7417, 7433, 7451, 7457, 7459, 7477, 7481, 7487, 7489, 7499, 7507, 7517, 7523, 7529, 7537, 7541, 7547, 7549, 7559, 7561, 7573, 7577]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert11 : Atlas 6863 7583 part11 := by
+set_option maxRecDepth 10000 in
+private def cert11 : PLift (Atlas 6863 7583 part11) := ⟨by
   have h : part11 = (List.range' 6863 720).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 6863 720
+  exact atlasRange 6863 720⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part12 : List ℕ := [7583, 7589, 7591, 7603, 7607, 7621, 7639, 7643, 7649, 7669, 7673, 7681, 7687, 7691, 7699, 7703, 7717, 7723, 7727, 7741, 7753, 7757, 7759, 7789, 7793, 7817, 7823, 7829, 7841, 7853, 7867, 7873, 7877, 7879, 7883, 7901, 7907, 7919, 7927, 7933, 7937, 7949, 7951, 7963, 7993, 8009, 8011, 8017, 8039, 8053, 8059, 8069, 8081, 8087, 8089, 8093, 8101, 8111, 8117, 8123, 8147, 8161, 8167, 8171, 8179, 8191, 8209, 8219, 8221, 8231, 8233, 8237, 8243, 8263, 8269, 8273, 8287, 8291, 8293, 8297]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert12 : Atlas 7583 8311 part12 := by
+set_option maxRecDepth 10000 in
+private def cert12 : PLift (Atlas 7583 8311 part12) := ⟨by
   have h : part12 = (List.range' 7583 728).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 7583 728
+  exact atlasRange 7583 728⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part13 : List ℕ := [8311, 8317, 8329, 8353, 8363, 8369, 8377, 8387, 8389, 8419, 8423, 8429, 8431, 8443, 8447, 8461, 8467, 8501, 8513, 8521, 8527, 8537, 8539, 8543, 8563, 8573, 8581, 8597, 8599, 8609, 8623, 8627, 8629, 8641, 8647, 8663, 8669, 8677, 8681, 8689, 8693, 8699, 8707, 8713, 8719, 8731, 8737, 8741, 8747, 8753, 8761, 8779, 8783, 8803, 8807, 8819, 8821, 8831, 8837, 8839, 8849, 8861, 8863, 8867, 8887, 8893, 8923, 8929, 8933, 8941, 8951, 8963, 8969, 8971, 8999, 9001, 9007, 9011, 9013, 9029]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert13 : Atlas 8311 9041 part13 := by
+set_option maxRecDepth 10000 in
+private def cert13 : PLift (Atlas 8311 9041 part13) := ⟨by
   have h : part13 = (List.range' 8311 730).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 8311 730
+  exact atlasRange 8311 730⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part14 : List ℕ := [9041, 9043, 9049, 9059, 9067, 9091, 9103, 9109, 9127, 9133, 9137, 9151, 9157, 9161, 9173, 9181, 9187, 9199, 9203, 9209, 9221, 9227, 9239, 9241, 9257, 9277, 9281, 9283, 9293, 9311, 9319, 9323, 9337, 9341, 9343, 9349, 9371, 9377, 9391, 9397, 9403, 9413, 9419, 9421, 9431, 9433, 9437, 9439, 9461, 9463, 9467, 9473, 9479, 9491, 9497, 9511, 9521, 9533, 9539, 9547, 9551, 9587, 9601, 9613, 9619, 9623, 9629, 9631, 9643, 9649, 9661, 9677, 9679, 9689, 9697, 9719, 9721, 9733, 9739, 9743]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert14 : Atlas 9041 9749 part14 := by
+set_option maxRecDepth 10000 in
+private def cert14 : PLift (Atlas 9041 9749 part14) := ⟨by
   have h : part14 = (List.range' 9041 708).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 9041 708
+  exact atlasRange 9041 708⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part15 : List ℕ := [9749, 9767, 9769, 9781, 9787, 9791, 9803, 9811, 9817, 9829, 9833, 9839, 9851, 9857, 9859, 9871, 9883, 9887, 9901, 9907, 9923, 9929, 9931, 9941, 9949, 9967, 9973, 10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093, 10099, 10103, 10111, 10133, 10139, 10141, 10151, 10159, 10163, 10169, 10177, 10181, 10193, 10211, 10223, 10243, 10247, 10253, 10259, 10267, 10271, 10273, 10289, 10301, 10303, 10313, 10321, 10331, 10333, 10337, 10343, 10357, 10369, 10391, 10399, 10427, 10429, 10433, 10453, 10457, 10459, 10463, 10477]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert15 : Atlas 9749 10487 part15 := by
+set_option maxRecDepth 10000 in
+private def cert15 : PLift (Atlas 9749 10487 part15) := ⟨by
   have h : part15 = (List.range' 9749 738).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 9749 738
+  exact atlasRange 9749 738⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part16 : List ℕ := [10487, 10499, 10501, 10513, 10529, 10531, 10559, 10567, 10589, 10597, 10601, 10607, 10613, 10627, 10631, 10639, 10651, 10657, 10663, 10667, 10687, 10691, 10709, 10711, 10723, 10729, 10733, 10739, 10753, 10771, 10781, 10789, 10799, 10831, 10837, 10847, 10853, 10859, 10861, 10867, 10883, 10889, 10891, 10903, 10909, 10937, 10939, 10949, 10957, 10973, 10979, 10987, 10993, 11003, 11027, 11047, 11057, 11059, 11069, 11071, 11083, 11087, 11093, 11113, 11117, 11119, 11131, 11149, 11159, 11161, 11171, 11173, 11177, 11197, 11213, 11239, 11243, 11251, 11257, 11261]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert16 : Atlas 10487 11273 part16 := by
+set_option maxRecDepth 10000 in
+private def cert16 : PLift (Atlas 10487 11273 part16) := ⟨by
   have h : part16 = (List.range' 10487 786).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 10487 786
+  exact atlasRange 10487 786⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part17 : List ℕ := [11273, 11279, 11287, 11299, 11311, 11317, 11321, 11329, 11351, 11353, 11369, 11383, 11393, 11399, 11411, 11423, 11437, 11443, 11447, 11467, 11471, 11483, 11489, 11491, 11497, 11503, 11519, 11527, 11549, 11551, 11579, 11587, 11593, 11597, 11617, 11621, 11633, 11657, 11677, 11681, 11689, 11699, 11701, 11717, 11719, 11731, 11743, 11777, 11779, 11783, 11789, 11801, 11807, 11813, 11821, 11827, 11831, 11833, 11839, 11863, 11867, 11887, 11897, 11903, 11909, 11923, 11927, 11933, 11939, 11941, 11953, 11959, 11969, 11971, 11981, 11987, 12007, 12011, 12037, 12041]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert17 : Atlas 11273 12043 part17 := by
+set_option maxRecDepth 10000 in
+private def cert17 : PLift (Atlas 11273 12043 part17) := ⟨by
   have h : part17 = (List.range' 11273 770).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 11273 770
+  exact atlasRange 11273 770⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part18 : List ℕ := [12043, 12049, 12071, 12073, 12097, 12101, 12107, 12109, 12113, 12119, 12143, 12149, 12157, 12161, 12163, 12197, 12203, 12211, 12227, 12239, 12241, 12251, 12253, 12263, 12269, 12277, 12281, 12289, 12301, 12323, 12329, 12343, 12347, 12373, 12377, 12379, 12391, 12401, 12409, 12413, 12421, 12433, 12437, 12451, 12457, 12473, 12479, 12487, 12491, 12497, 12503, 12511, 12517, 12527, 12539, 12541, 12547, 12553, 12569, 12577, 12583, 12589, 12601, 12611, 12613, 12619, 12637, 12641, 12647, 12653, 12659, 12671, 12689, 12697, 12703, 12713, 12721, 12739, 12743, 12757]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert18 : Atlas 12043 12763 part18 := by
+set_option maxRecDepth 10000 in
+private def cert18 : PLift (Atlas 12043 12763 part18) := ⟨by
   have h : part18 = (List.range' 12043 720).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 12043 720
+  exact atlasRange 12043 720⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part19 : List ℕ := [12763, 12781, 12791, 12799, 12809, 12821, 12823, 12829, 12841, 12853, 12889, 12893, 12899, 12907, 12911, 12917, 12919, 12923, 12941, 12953, 12959, 12967, 12973, 12979, 12983, 13001, 13003, 13007, 13009, 13033, 13037, 13043, 13049, 13063, 13093, 13099, 13103, 13109, 13121, 13127, 13147, 13151, 13159, 13163, 13171, 13177, 13183, 13187, 13217, 13219, 13229, 13241, 13249, 13259, 13267, 13291, 13297, 13309, 13313, 13327, 13331, 13337, 13339, 13367, 13381, 13397, 13399, 13411, 13417, 13421, 13441, 13451, 13457, 13463, 13469, 13477, 13487, 13499, 13513, 13523]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert19 : Atlas 12763 13537 part19 := by
+set_option maxRecDepth 10000 in
+private def cert19 : PLift (Atlas 12763 13537 part19) := ⟨by
   have h : part19 = (List.range' 12763 774).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 12763 774
+  exact atlasRange 12763 774⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part20 : List ℕ := [13537, 13553, 13567, 13577, 13591, 13597, 13613, 13619, 13627, 13633, 13649, 13669, 13679, 13681, 13687, 13691, 13693, 13697, 13709, 13711, 13721, 13723, 13729, 13751, 13757, 13759, 13763, 13781, 13789, 13799, 13807, 13829, 13831, 13841, 13859, 13873, 13877, 13879, 13883, 13901, 13903, 13907, 13913, 13921, 13931, 13933, 13963, 13967, 13997, 13999, 14009, 14011, 14029, 14033, 14051, 14057, 14071, 14081, 14083, 14087, 14107, 14143, 14149, 14153, 14159, 14173, 14177, 14197, 14207, 14221, 14243, 14249, 14251, 14281, 14293, 14303, 14321, 14323, 14327, 14341]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert20 : Atlas 13537 14347 part20 := by
+set_option maxRecDepth 10000 in
+private def cert20 : PLift (Atlas 13537 14347 part20) := ⟨by
   have h : part20 = (List.range' 13537 810).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 13537 810
+  exact atlasRange 13537 810⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part21 : List ℕ := [14347, 14369, 14387, 14389, 14401, 14407, 14411, 14419, 14423, 14431, 14437, 14447, 14449, 14461, 14479, 14489, 14503, 14519, 14533, 14537, 14543, 14549, 14551, 14557, 14561, 14563, 14591, 14593, 14621, 14627, 14629, 14633, 14639, 14653, 14657, 14669, 14683, 14699, 14713, 14717, 14723, 14731, 14737, 14741, 14747, 14753, 14759, 14767, 14771, 14779, 14783, 14797, 14813, 14821, 14827, 14831, 14843, 14851, 14867, 14869, 14879, 14887, 14891, 14897, 14923, 14929, 14939, 14947, 14951, 14957, 14969, 14983, 15013, 15017, 15031, 15053, 15061, 15073, 15077, 15083]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert21 : Atlas 14347 15091 part21 := by
+set_option maxRecDepth 10000 in
+private def cert21 : PLift (Atlas 14347 15091 part21) := ⟨by
   have h : part21 = (List.range' 14347 744).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 14347 744
+  exact atlasRange 14347 744⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part22 : List ℕ := [15091, 15101, 15107, 15121, 15131, 15137, 15139, 15149, 15161, 15173, 15187, 15193, 15199, 15217, 15227, 15233, 15241, 15259, 15263, 15269, 15271, 15277, 15287, 15289, 15299, 15307, 15313, 15319, 15329, 15331, 15349, 15359, 15361, 15373, 15377, 15383, 15391, 15401, 15413, 15427, 15439, 15443, 15451, 15461, 15467, 15473, 15493, 15497, 15511, 15527, 15541, 15551, 15559, 15569, 15581, 15583, 15601, 15607, 15619, 15629, 15641, 15643, 15647, 15649, 15661, 15667, 15671, 15679, 15683, 15727, 15731, 15733, 15737, 15739, 15749, 15761, 15767, 15773, 15787, 15791]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert22 : Atlas 15091 15797 part22 := by
+set_option maxRecDepth 10000 in
+private def cert22 : PLift (Atlas 15091 15797 part22) := ⟨by
   have h : part22 = (List.range' 15091 706).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 15091 706
+  exact atlasRange 15091 706⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part23 : List ℕ := [15797, 15803, 15809, 15817, 15823, 15859, 15877, 15881, 15887, 15889, 15901, 15907, 15913, 15919, 15923, 15937, 15959, 15971, 15973, 15991, 16001, 16007, 16033, 16057, 16061, 16063, 16067, 16069, 16073, 16087, 16091, 16097, 16103, 16111, 16127, 16139, 16141, 16183, 16187, 16189, 16193, 16217, 16223, 16229, 16231, 16249, 16253, 16267, 16273, 16301, 16319, 16333, 16339, 16349, 16361, 16363, 16369, 16381, 16411, 16417, 16421, 16427, 16433, 16447, 16451, 16453, 16477, 16481, 16487, 16493, 16519, 16529, 16547, 16553, 16561, 16567, 16573, 16603, 16607, 16619]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert23 : Atlas 15797 16631 part23 := by
+set_option maxRecDepth 10000 in
+private def cert23 : PLift (Atlas 15797 16631 part23) := ⟨by
   have h : part23 = (List.range' 15797 834).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 15797 834
+  exact atlasRange 15797 834⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part24 : List ℕ := [16631, 16633, 16649, 16651, 16657, 16661, 16673, 16691, 16693, 16699, 16703, 16729, 16741, 16747, 16759, 16763, 16787, 16811, 16823, 16829, 16831, 16843, 16871, 16879, 16883, 16889, 16901, 16903, 16921, 16927, 16931, 16937, 16943, 16963, 16979, 16981, 16987, 16993, 17011, 17021, 17027, 17029, 17033, 17041, 17047, 17053, 17077, 17093, 17099, 17107, 17117, 17123, 17137, 17159, 17167, 17183, 17189, 17191, 17203, 17207, 17209, 17231, 17239, 17257, 17291, 17293, 17299, 17317, 17321, 17327, 17333, 17341, 17351, 17359, 17377, 17383, 17387, 17389, 17393, 17401]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert24 : Atlas 16631 17417 part24 := by
+set_option maxRecDepth 10000 in
+private def cert24 : PLift (Atlas 16631 17417 part24) := ⟨by
   have h : part24 = (List.range' 16631 786).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 16631 786
+  exact atlasRange 16631 786⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part25 : List ℕ := [17417, 17419, 17431, 17443, 17449, 17467, 17471, 17477, 17483, 17489, 17491, 17497, 17509, 17519, 17539, 17551, 17569, 17573, 17579, 17581, 17597, 17599, 17609, 17623, 17627, 17657, 17659, 17669, 17681, 17683, 17707, 17713, 17729, 17737, 17747, 17749, 17761, 17783, 17789, 17791, 17807, 17827, 17837, 17839, 17851, 17863, 17881, 17891, 17903, 17909, 17911, 17921, 17923, 17929, 17939, 17957, 17959, 17971, 17977, 17981, 17987, 17989, 18013, 18041, 18043, 18047, 18049, 18059, 18061, 18077, 18089, 18097, 18119, 18121, 18127, 18131, 18133, 18143, 18149, 18169]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert25 : Atlas 17417 18181 part25 := by
+set_option maxRecDepth 10000 in
+private def cert25 : PLift (Atlas 17417 18181 part25) := ⟨by
   have h : part25 = (List.range' 17417 764).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 17417 764
+  exact atlasRange 17417 764⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part26 : List ℕ := [18181, 18191, 18199, 18211, 18217, 18223, 18229, 18233, 18251, 18253, 18257, 18269, 18287, 18289, 18301, 18307, 18311, 18313, 18329, 18341, 18353, 18367, 18371, 18379, 18397, 18401, 18413, 18427, 18433, 18439, 18443, 18451, 18457, 18461, 18481, 18493, 18503, 18517, 18521, 18523, 18539, 18541, 18553, 18583, 18587, 18593, 18617, 18637, 18661, 18671, 18679, 18691, 18701, 18713, 18719, 18731, 18743, 18749, 18757, 18773, 18787, 18793, 18797, 18803, 18839, 18859, 18869, 18899, 18911, 18913, 18917, 18919, 18947, 18959, 18973, 18979, 19001, 19009, 19013, 19031]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert26 : Atlas 18181 19037 part26 := by
+set_option maxRecDepth 10000 in
+private def cert26 : PLift (Atlas 18181 19037 part26) := ⟨by
   have h : part26 = (List.range' 18181 856).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 18181 856
+  exact atlasRange 18181 856⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part27 : List ℕ := [19037, 19051, 19069, 19073, 19079, 19081, 19087, 19121, 19139, 19141, 19157, 19163, 19181, 19183, 19207, 19211, 19213, 19219, 19231, 19237, 19249, 19259, 19267, 19273, 19289, 19301, 19309, 19319, 19333, 19373, 19379, 19381, 19387, 19391, 19403, 19417, 19421, 19423, 19427, 19429, 19433, 19441, 19447, 19457, 19463, 19469, 19471, 19477, 19483, 19489, 19501, 19507, 19531, 19541, 19543, 19553, 19559, 19571, 19577, 19583, 19597, 19603, 19609, 19661, 19681, 19687, 19697, 19699, 19709, 19717, 19727, 19739, 19751, 19753, 19759, 19763, 19777, 19793, 19801, 19813]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert27 : Atlas 19037 19819 part27 := by
+set_option maxRecDepth 10000 in
+private def cert27 : PLift (Atlas 19037 19819 part27) := ⟨by
   have h : part27 = (List.range' 19037 782).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 19037 782
+  exact atlasRange 19037 782⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private def part28 : List ℕ := [19819, 19841, 19843, 19853, 19861, 19867, 19889, 19891, 19913, 19919, 19927, 19937, 19949, 19961, 19963, 19973, 19979, 19991, 19993, 19997]
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-private theorem cert28 : Atlas 19819 20000 part28 := by
+set_option maxRecDepth 10000 in
+private def cert28 : PLift (Atlas 19819 20000 part28) := ⟨by
   have h : part28 = (List.range' 19819 181).filter primeFilter := by decide +kernel
   rw [h]
-  exact atlasRange 19819 181
+  exact atlasRange 19819 181⟩
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 def wide : List ℕ := (part0 ++ (part1 ++ (part2 ++ (part3 ++ (part4 ++ (part5 ++ (part6 ++ (part7 ++ (part8 ++ (part9 ++ (part10 ++ (part11 ++ (part12 ++ (part13 ++ (part14 ++ (part15 ++ (part16 ++ (part17 ++ (part18 ++ (part19 ++ (part20 ++ (part21 ++ (part22 ++ (part23 ++ (part24 ++ (part25 ++ (part26 ++ (part27 ++ part28))))))))))))))))))))))))))))
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-theorem wideAtlas : Atlas 4 20000 wide := (atlasJoin cert0 (atlasJoin cert1 (atlasJoin cert2 (atlasJoin cert3 (atlasJoin cert4 (atlasJoin cert5 (atlasJoin cert6 (atlasJoin cert7 (atlasJoin cert8 (atlasJoin cert9 (atlasJoin cert10 (atlasJoin cert11 (atlasJoin cert12 (atlasJoin cert13 (atlasJoin cert14 (atlasJoin cert15 (atlasJoin cert16 (atlasJoin cert17 (atlasJoin cert18 (atlasJoin cert19 (atlasJoin cert20 (atlasJoin cert21 (atlasJoin cert22 (atlasJoin cert23 (atlasJoin cert24 (atlasJoin cert25 (atlasJoin cert26 (atlasJoin cert27 cert28))))))))))))))))))))))))))))
+set_option maxRecDepth 10000 in
+theorem wideAtlas : Atlas 4 20000 wide := (atlasJoin cert0.down (atlasJoin cert1.down (atlasJoin cert2.down (atlasJoin cert3.down (atlasJoin cert4.down (atlasJoin cert5.down (atlasJoin cert6.down (atlasJoin cert7.down (atlasJoin cert8.down (atlasJoin cert9.down (atlasJoin cert10.down (atlasJoin cert11.down (atlasJoin cert12.down (atlasJoin cert13.down (atlasJoin cert14.down (atlasJoin cert15.down (atlasJoin cert16.down (atlasJoin cert17.down (atlasJoin cert18.down (atlasJoin cert19.down (atlasJoin cert20.down (atlasJoin cert21.down (atlasJoin cert22.down (atlasJoin cert23.down (atlasJoin cert24.down (atlasJoin cert25.down (atlasJoin cert26.down (atlasJoin cert27.down cert28.down))))))))))))))))))))))))))))
 end OMA.WeirdEleven.Replay
 end
 
 section
 /- An integer mask records all feasible small excesses before any modular inverse is computed. -/
 open OMA.WeirdSeven OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
-open OMA.WeirdTen.Low (primesGuard overflow)
 namespace OMA.WeirdTen.Rapid
 
 structure Gate where
@@ -2422,85 +1171,47 @@ structure Gate where
   quotients : List ℕ
 
 def gate (g : ℕ) : Gate :=
-  (if g ≤ 39 then (if g ≤ 19 then (if g ≤ 9 then (if g ≤ 4 then (if g ≤ 2 then (if g ≤ 1 then (if g ≤ 0 then ⟨0,[]⟩ else
-⟨322380218563901113254980,[2,6,10,14,18,22,26,30,34,38,42,46,50,54,58,62,66,70,74,78]⟩) else
-⟨322380218563901113254980,[1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31,33,35,37,39]⟩) else
-(if g ≤ 3 then ⟨302305259898749761880128,[2,6,10,14,18,22,26]⟩ else
-⟨0,[]⟩)) else
-(if g ≤ 7 then (if g ≤ 6 then (if g ≤ 5 then ⟨1180592746618391888896,[2,6,10,14]⟩ else
-⟨302305259898749761880128,[1,3,5,7,9,11,13]⟩) else
-⟨1180591625115457830912,[2,6,10]⟩) else
-(if g ≤ 8 then ⟨0,[]⟩ else
-⟨18014398509744128,[2,6]⟩))) else
-(if g ≤ 14 then (if g ≤ 12 then (if g ≤ 11 then (if g ≤ 10 then ⟨1180592746618391888896,[1,3,5,7]⟩ else
-⟨73786976294842400768,[2,6]⟩) else
-⟨0,[]⟩) else
-(if g ≤ 13 then ⟨302231454903657360785408,[2,6]⟩ else
-⟨1180591625115457830912,[1,3,5]⟩)) else
-(if g ≤ 17 then (if g ≤ 16 then (if g ≤ 15 then ⟨1073741824,[2]⟩ else
-⟨0,[]⟩) else
-⟨17179869184,[2]⟩) else
-(if g ≤ 18 then ⟨18014398509744128,[1,3]⟩ else
-⟨274877906944,[2]⟩)))) else
-(if g ≤ 29 then (if g ≤ 24 then (if g ≤ 22 then (if g ≤ 21 then (if g ≤ 20 then ⟨0,[]⟩ else
-⟨4398046511104,[2]⟩) else
-⟨73786976294842400768,[1,3]⟩) else
-(if g ≤ 23 then ⟨70368744177664,[2]⟩ else
-⟨0,[]⟩)) else
-(if g ≤ 27 then (if g ≤ 26 then (if g ≤ 25 then ⟨1125899906842624,[2]⟩ else
-⟨302231454903657360785408,[1,3]⟩) else
-⟨18014398509481984,[2]⟩) else
-(if g ≤ 28 then ⟨0,[]⟩ else
-⟨288230376151711744,[2]⟩))) else
-(if g ≤ 34 then (if g ≤ 32 then (if g ≤ 31 then (if g ≤ 30 then ⟨1073741824,[1]⟩ else
-⟨4611686018427387904,[2]⟩) else
-⟨0,[]⟩) else
-(if g ≤ 33 then ⟨73786976294838206464,[2]⟩ else
-⟨17179869184,[1]⟩)) else
-(if g ≤ 37 then (if g ≤ 36 then (if g ≤ 35 then ⟨1180591620717411303424,[2]⟩ else
-⟨0,[]⟩) else
-⟨18889465931478580854784,[2]⟩) else
-(if g ≤ 38 then ⟨274877906944,[1]⟩ else
-⟨302231454903657293676544,[2]⟩))))) else
-(if g ≤ 59 then (if g ≤ 49 then (if g ≤ 44 then (if g ≤ 42 then (if g ≤ 41 then (if g ≤ 40 then ⟨0,[]⟩ else
-⟨0,[]⟩) else
-⟨4398046511104,[1]⟩) else
-(if g ≤ 43 then ⟨0,[]⟩ else
-⟨0,[]⟩)) else
-(if g ≤ 47 then (if g ≤ 46 then (if g ≤ 45 then ⟨0,[]⟩ else
-⟨70368744177664,[1]⟩) else
-⟨0,[]⟩) else
-(if g ≤ 48 then ⟨0,[]⟩ else
-⟨0,[]⟩))) else
-(if g ≤ 54 then (if g ≤ 52 then (if g ≤ 51 then (if g ≤ 50 then ⟨1125899906842624,[1]⟩ else
-⟨0,[]⟩) else
-⟨0,[]⟩) else
-(if g ≤ 53 then ⟨0,[]⟩ else
-⟨18014398509481984,[1]⟩)) else
-(if g ≤ 57 then (if g ≤ 56 then (if g ≤ 55 then ⟨0,[]⟩ else
-⟨0,[]⟩) else
-⟨0,[]⟩) else
-(if g ≤ 58 then ⟨288230376151711744,[1]⟩ else
-⟨0,[]⟩)))) else
-(if g ≤ 69 then (if g ≤ 64 then (if g ≤ 62 then (if g ≤ 61 then (if g ≤ 60 then ⟨0,[]⟩ else
-⟨0,[]⟩) else
-⟨4611686018427387904,[1]⟩) else
-(if g ≤ 63 then ⟨0,[]⟩ else
-⟨0,[]⟩)) else
-(if g ≤ 67 then (if g ≤ 66 then (if g ≤ 65 then ⟨0,[]⟩ else
-⟨73786976294838206464,[1]⟩) else
-⟨0,[]⟩) else
-(if g ≤ 68 then ⟨0,[]⟩ else
-⟨0,[]⟩))) else
-(if g ≤ 74 then (if g ≤ 72 then (if g ≤ 71 then (if g ≤ 70 then ⟨1180591620717411303424,[1]⟩ else
-⟨0,[]⟩) else
-⟨0,[]⟩) else
-(if g ≤ 73 then ⟨0,[]⟩ else
-⟨18889465931478580854784,[1]⟩)) else
-(if g ≤ 76 then (if g ≤ 75 then ⟨0,[]⟩ else
-⟨0,[]⟩) else
-(if g ≤ 77 then ⟨0,[]⟩ else
-⟨302231454903657293676544,[1]⟩))))))
+  cond (Nat.beq g 2) ⟨322380218563901113254980,[1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39]⟩ (
+  cond (Nat.beq g 6) ⟨302305259898749761880128,[1, 3, 5, 7, 9, 11, 13]⟩ (
+  cond (Nat.beq g 10) ⟨1180592746618391888896,[1, 3, 5, 7]⟩ (
+  cond (Nat.beq g 30) ⟨1073741824,[1]⟩ (
+  cond (Nat.beq g 14) ⟨1180591625115457830912,[1, 3, 5]⟩ (
+  cond (Nat.beq g 22) ⟨73786976294842400768,[1, 3]⟩ (
+  cond (Nat.beq g 42) ⟨4398046511104,[1]⟩ (
+  cond (Nat.beq g 18) ⟨18014398509744128,[1, 3]⟩ (
+  cond (Nat.beq g 26) ⟨302231454903657360785408,[1, 3]⟩ (
+  cond (Nat.beq g 34) ⟨17179869184,[1]⟩ (
+  cond (Nat.beq g 38) ⟨274877906944,[1]⟩ (
+  cond (Nat.beq g 46) ⟨70368744177664,[1]⟩ (
+  cond (Nat.beq g 50) ⟨1125899906842624,[1]⟩ (
+  cond (Nat.beq g 54) ⟨18014398509481984,[1]⟩ (
+  cond (Nat.beq g 58) ⟨288230376151711744,[1]⟩ (
+  cond (Nat.beq g 62) ⟨4611686018427387904,[1]⟩ (
+  cond (Nat.beq g 66) ⟨73786976294838206464,[1]⟩ (
+  cond (Nat.beq g 70) ⟨1180591620717411303424,[1]⟩ (
+  cond (Nat.beq g 74) ⟨18889465931478580854784,[1]⟩ (
+  cond (Nat.beq g 78) ⟨302231454903657293676544,[1]⟩ (
+  cond (Nat.beq g 1) ⟨322380218563901113254980,[2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62, 66, 70, 74, 78]⟩ (
+  cond (Nat.beq g 3) ⟨302305259898749761880128,[2, 6, 10, 14, 18, 22, 26]⟩ (
+  cond (Nat.beq g 5) ⟨1180592746618391888896,[2, 6, 10, 14]⟩ (
+  cond (Nat.beq g 7) ⟨1180591625115457830912,[2, 6, 10]⟩ (
+  cond (Nat.beq g 9) ⟨18014398509744128,[2, 6]⟩ (
+  cond (Nat.beq g 11) ⟨73786976294842400768,[2, 6]⟩ (
+  cond (Nat.beq g 13) ⟨302231454903657360785408,[2, 6]⟩ (
+  cond (Nat.beq g 15) ⟨1073741824,[2]⟩ (
+  cond (Nat.beq g 17) ⟨17179869184,[2]⟩ (
+  cond (Nat.beq g 19) ⟨274877906944,[2]⟩ (
+  cond (Nat.beq g 21) ⟨4398046511104,[2]⟩ (
+  cond (Nat.beq g 23) ⟨70368744177664,[2]⟩ (
+  cond (Nat.beq g 25) ⟨1125899906842624,[2]⟩ (
+  cond (Nat.beq g 27) ⟨18014398509481984,[2]⟩ (
+  cond (Nat.beq g 29) ⟨288230376151711744,[2]⟩ (
+  cond (Nat.beq g 31) ⟨4611686018427387904,[2]⟩ (
+  cond (Nat.beq g 33) ⟨73786976294838206464,[2]⟩ (
+  cond (Nat.beq g 35) ⟨1180591620717411303424,[2]⟩ (
+  cond (Nat.beq g 37) ⟨18889465931478580854784,[2]⟩ (
+  cond (Nat.beq g 39) ⟨302231454903657293676544,[2]⟩ (
+    ⟨0,[]⟩))))))))))))))))))))))))))))))))))))))))
 
 private theorem gate_table : ∀ x : Fin 78, ∀ j : Fin (78/(x.val+1)+1),
     (x.val+1)*j.val%4=2 →
@@ -2515,86 +1226,89 @@ theorem gate_hits {g j : ℕ} (pos : 0 < g) (upper : g ≤ 78) (bound : j ≤ 78
   let t : Fin (78/(a.val+1)+1) := ⟨j, by rw [ag]; omega⟩
   simpa only [ag,t] using gate_table a t (by simpa only [ag,t] using md)
 
-private def pairBez : ℕ → ℕ → ℕ → ℕ → ℕ → ℤ
-  | 0, _, _, _, _ => 0
-  | k+1, a, b, u, v =>
-    if b = 0 then (u : ℤ) else
-    let r := a%b
-    if r = 0 then -(v : ℤ) else
-    let t := u + (a/b)*v
-    pairBez k r (b%r) t (v+(b/r)*t)
-
-def inverse (x m : ℕ) : ℕ :=
-  (-(pairBez 128 x m 1 0) % (m : ℤ)).toNat
+/-- Look for a pair of consecutive remainders giving a gap wider than
+the entire interval of residual products. The stopping test uses no
+extended-Euclidean coefficients. Running out of steps never closes a case. -/
+def gap (limit : ℕ) : ℕ → ℕ → ℕ → Bool :=
+  Nat.rec (motive := fun _ => ℕ → ℕ → Bool)
+    (fun _ _ => false) (fun _ next a b =>
+      let r := Nat.mod a b
+      cond (Nat.ble r limit) (!(Nat.ble b 156))
+        (next r (Nat.mod b r)))
 
 def closed (b s lo : ℕ) (low : Replay.Low) : Bool :=
-  let g := (2*b).gcd s
-  if 78 < g then true else
-    let w := gate g
-    if low.bits &&& w.mask == w.mask then true else
-      let hi := (10^21-1)/b
-      let period := s/g
-      if hi/8 < period ∧ 1 < period then
-        let x := 2*b/g
-        let k := inverse x period
-        decide ((x*k+1)%period = 0) &&
-          (if (low.bits ||| (1 <<< g)) &&& w.mask == w.mask then
-             residueOut period lo hi (k%period)
-           else w.quotients.all fun j =>
-             low.bits.testBit (g*j) || residueOut period lo hi ((k*j)%period))
-      else false
-
-def run (sentinel : ℕ) : ℕ → ℕ → ℕ → Replay.Low → List ℕ → Bool
-  | 0, _, _, _, _ => false
-  | r+1, b, s, low, ps =>
-    let z := minRest12 sentinel (r+1) ps
-    if cut12 b s z.1 z.2 || closed b s z.1 low then true
-    else if r=0 then Narrow.last b s z.1 low.bits
-    else if r=1 then primesGuard sentinel 1 b s (overflow b s sentinel low.bits)
-      (fun p e x y post => run sentinel r x y (Narrow.extend p e low) post) ps
-    else primes12 sentinel r b s
-      (fun p e x y post => run sentinel r x y (Narrow.extend p e low) post) ps
-
-def root (sentinel e : ℕ) (ps : List ℕ) : Bool :=
-  run sentinel 9 (3^e) ((3^(e+1)-1)/2) (Narrow.extend 3 e Replay.Low.initial) ps
+  let twice := Nat.mul 2 b
+  let g := Nat.gcd twice s
+  !(Nat.ble g 78) ||
+    (let w := gate g
+     Nat.beq (Nat.land low.bits w.mask) w.mask ||
+       (let hi := Nat.div 999999999999999999999 b
+        let period := Nat.div s g
+        (Nat.ble (Nat.mul hi 1024) s &&
+          gap (Nat.div s (Nat.mul 2 hi)) 24 twice s) ||
+        !(Nat.ble period (Nat.div hi 8)) && !(Nat.ble period 1) &&
+          (let x := Nat.div twice g
+           let k := Replay.negInv x period
+           Nat.beq (Nat.mod (Nat.add (Nat.mul x k) 1) period) 0 &&
+             cond (Nat.beq (Nat.land (Nat.lor low.bits (Nat.shiftLeft 1 g)) w.mask) w.mask)
+               (residueOut period lo hi (Nat.mod k period))
+               (w.quotients.all fun j =>
+                  low.bits.testBit (Nat.mul g j) ||
+                    residueOut period lo hi (Nat.mod (Nat.mul k j) period)))))
 
 end OMA.WeirdTen.Rapid
 end
 
 section
-/- Testing each member of a bounded residue class in descending order. -/
-
 namespace OMA.WeirdTen.Window
 
+/-- Inspect a residue class downwards, stopping at the first viable cofactor or at the lower bound. -/
+def down (period lo : ℕ) (possible : ℕ → Bool) : ℕ → ℕ → Bool :=
+  Nat.rec (motive := fun _ => ℕ → Bool) (fun _ => true)
+    (fun _ more z => !(Nat.ble lo z) ||
+      (!possible z && (!(Nat.ble period z) || more (Nat.sub z period))))
+
+private theorem down_succ (period lo : ℕ) (possible : ℕ → Bool) (fuel z : ℕ) :
+    down period lo possible (fuel+1) z =
+      (!(Nat.ble lo z) || (!possible z &&
+         (!(Nat.ble period z) || down period lo possible fuel (z-period)))) := rfl
+
+private theorem down_fails {period lo m : ℕ} {possible : ℕ → Bool}
+    (pos : 0 < period) (floor : lo ≤ m) (passes : possible m = true) :
+    ∀ d fuel : ℕ, d<fuel → down period lo possible fuel (m+period*d) = false := by
+  intro d
+  induction d with
+  | zero => intro fuel h; cases fuel with
+            | zero => omega
+            | succ f => simp [down_succ, Nat.ble_eq_true_of_le floor, passes]
+  | succ d ih =>
+    intro fuel h
+    cases fuel with
+    | zero => omega
+    | succ f =>
+      have z : m+period*(d+1)=m+period*d+period := by ring
+      rw [z,down_succ, Nat.ble_eq_true_of_le (by omega : lo ≤ m+period*d+period),
+        Nat.ble_eq_true_of_le (by omega : period ≤ m+period*d+period)]
+      simp [ih f (by omega)]
+
 def dead (period lo hi res : ℕ) (possible : ℕ → Bool) : Bool :=
-  if hi < res then true else
+  if hi<res then true else
     let last := (hi-res)/period
-    (List.range (last+1)).all fun d =>
-      let m := res+period*(last-d)
-      decide (m<lo) || !(possible m)
+    down period lo possible (last+1) (res + period*last)
 
 theorem not_dead {m period lo hi res : ℕ} {possible : ℕ → Bool}
-    (pos : 0 < period) (floor : lo ≤ m) (cap : m ≤ hi)
-    (modEq : res = m%period) (passes : possible m = true) :
-    dead period lo hi res possible = false := by
+    (pos : 0 < period) (floor : lo ≤ m) (cap : m ≤ hi) (modEq : res=m%period)
+    (passes : possible m = true) : dead period lo hi res possible = false := by
   let k := m/period
   let last := (hi-res)/period
-  have original : res+period*k=m := by
-    rw [modEq]
-    exact Nat.mod_add_div _ _
-  have rbound : res ≤ hi := by omega
-  have prodBound : k*period ≤ hi-res := by
-    rw [Nat.mul_comm]
-    omega
-  have kb : k ≤ last := (Nat.le_div_iff_mul_le pos).mpr prodBound
-  have mem : last-k ∈ List.range (last+1) := List.mem_range.mpr (Nat.lt_succ_of_le (Nat.sub_le _ _))
-  have diff : last-(last-k)=k := Nat.sub_sub_self kb
-  apply Bool.eq_false_iff.mpr
-  intro yes
-  simp only [dead,if_neg (by omega : ¬hi<res),List.all_eq_true] at yes
-  have h := yes (last-k) mem
-  change (decide (res+period*(last-(last-k)) < lo) || !possible (res+period*(last-(last-k)))) = true at h
-  simp [diff,original,passes,Nat.not_lt_of_ge floor] at h
+  have orig : res+period*k=m := by rw[modEq]; exact Nat.mod_add_div _ _
+  have kb : k≤last := (Nat.le_div_iff_mul_le pos).mpr (by rw[Nat.mul_comm];omega)
+  have eq : res+period*last=m+period*(last-k) := by
+    rw [← orig,show res+period*k+period*(last-k)=res+period*(k+(last-k)) by ring,
+      Nat.add_sub_of_le kb]
+  change (if hi<res then true else down period lo possible (last+1) (res+period*last))=false
+  rw [if_neg (by omega),eq]
+  exact down_fails pos floor passes _ _ (Nat.lt_succ_of_le (Nat.sub_le ..))
 
 end OMA.WeirdTen.Window
 end
@@ -2611,9 +1325,9 @@ def cut (b s lo : ℕ) (low : Replay.Low) (test : ℕ → ℕ → Bool) : Bool :
     if low.bits &&& w.mask == w.mask then true else
       let hi := (10^21-1)/b
       let period := s/g
-      if hi/8 < period ∧ 1 < period then
+      if hi/16 < period ∧ 1 < period then
         let x := 2*b/g
-        let k := Rapid.inverse x period
+        let k := Replay.negInv x period
         decide ((x*k+1)%period=0) &&
           w.quotients.all fun j =>
             low.bits.testBit (g*j) || dead period lo hi ((k*j)%period) (test (g*j))
@@ -2677,7 +1391,7 @@ theorem cut_bits {b s m E lo : ℕ} {low : Replay.Low} {test : ℕ → ℕ → B
     simpa only [Nat.testBit_and,hit,Bool.and_true] using bit
   · split at h
     · simp only [Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at h
-      let k := Rapid.inverse x period
+      let k := Replay.negInv x period
       have trueInv : (x*k+1)%period = 0 := h.1
       have found := h.2 j mem
       change (low.bits.testBit (g*j) ||
@@ -2858,10 +1572,11 @@ def run (test : Test) (sentinel : ℕ) : ℕ → ℕ → ℕ → Replay.Low → 
   | 0, _, _, _, _ => false
   | r+1, b, s, low, ps =>
     let z := minRest12 sentinel (r+1) ps
-    if cut12 b s z.1 z.2 || Rapid.closed b s z.1 low ||
+    if Nat.beq r 0 && Narrow.early b s then true else
+    if Rapid.closed b s z.1 low || cut12 b s z.1 z.2 ||
        OMA.WeirdMean.cut78 b s z.1 ((10^21-1)/b) (r+1) ||
        (decide (0 < z.1) && window test (r+1) b s z.1 (ps.headD sentinel) low) then true
-    else if r=0 then Narrow.last b s z.1 low.bits
+    else if r=0 then false
     else if r=1 then primesGuard sentinel 1 b s (overflow b s sentinel low.bits)
       (fun p e x y post => run test sentinel r x y (Narrow.extend p e low) post) ps
     else primes12 sentinel r b s
@@ -2939,7 +1654,7 @@ end OMA.WeirdTen
 end
 
 section
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve
+open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve
 namespace OMA.WeirdTen
 
 private theorem minRest_empty (v k : ℕ) : (minRest12 v k []).1 = v^k := by
@@ -2990,7 +1705,7 @@ end
 
 section
 /- Bound the sum of the exponents beyond the first copy of each prime. -/
-open OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve
+open OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve
 namespace OMA.WeirdTen.Window
 
 theorem tail_mass {p : ℕ} (t : List (ℕ × ℕ))
@@ -3031,101 +1746,8 @@ end OMA.WeirdTen.Window
 end
 
 section
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
+open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
 namespace OMA.WeirdTen.Narrow
-private theorem scanE_at {g period k lo hi bits limit j : ℕ} {useResidue : Bool}
-    (scan : scanE g period k lo hi bits useResidue limit = true)
-    (hp : 0 < j) (hj : j ≤ limit) :
-    (g*j)%4 ≠ 2 ∨ bits.testBit (g*j) = true ∨
-      (useResidue = true ∧ residueOut period lo hi ((k*j)%period) = true) := by
-  induction limit with
-  | zero => omega
-  | succ t ih =>
-    simp only [scanE, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at scan
-    rcases eq_or_lt_of_le hj with he | hl
-    · subst j
-      rcases scan.1 with (bad | bit) | out
-      · exact Or.inl bad
-      · exact Or.inr (Or.inl bit)
-      · exact Or.inr (Or.inr out)
-    · exact ih scan.2 (by omega)
-
-private theorem within_residue {m period lo hi r : ℕ} (hp : 0 < period)
-    (hl : lo ≤ m) (hh : m ≤ hi) (hr : r = m%period) :
-    residueOut period lo hi r = false := by
-  subst r
-  have hq : m%period + m/period*period = m := by
-    rw [Nat.mul_comm]
-    exact Nat.mod_add_div _ _
-  have hmul : (m/period)*period ≤ hi - m%period := by omega
-  have hdiv := (Nat.le_div_iff_mul_le hp).mpr hmul
-  have hlast := Nat.mul_le_mul_right period hdiv
-  simp only [residueOut, decide_eq_false_iff_not, not_or, not_lt]
-  omega
-
-private theorem linear_branch_residue {x m h k period : ℕ}
-    (hleft : period ∣ x*m+h) (hinv : (x*k+1)%period=0) :
-    k*h % period = m % period := by
-  apply (ZMod.natCast_eq_natCast_iff' _ _ _).mp
-  have l := (ZMod.natCast_eq_zero_iff _ period).mpr hleft
-  have r := (ZMod.natCast_eq_zero_iff _ period).mpr (Nat.dvd_of_mod_eq_zero hinv)
-  push_cast at l r ⊢
-  linear_combination (k : ZMod period)*l - (m : ZMod period)*r
-
-/-- A branch closed by scanning all feasible excesses and their congruence classes
-already has a subset-sum bit for the actual excess. -/
-theorem closed_bits {b s m E lo : ℕ} {low : Replay.Low} (hb : 0 < b) (hs : 0 < s)
-    (hdiv : s ∣ 2 * b * m + E) (hl : lo ≤ m) (hc : b * m < 10^21) (hE : E ≤ 78)
-    (hmod : E % 4 = 2) (hm : 0 < E) (h : plain b s lo low = true) :
-    low.bits.testBit E = true := by
-  let g := Nat.gcd (2*b) s
-  let period := s/g
-  let x := 2*b/g
-  let hi := (10^21-1)/b
-  have hg : 0 < g := Nat.gcd_pos_of_pos_right _ hs
-  have gs : g ∣ s := Nat.gcd_dvd_right _ _
-  have gb : g ∣ 2*b := Nat.gcd_dvd_left _ _
-  have ge : g ∣ E := (Nat.dvd_add_iff_right (dvd_mul_of_dvd_left gb m)).mpr
-    (gs.trans hdiv)
-  obtain ⟨j,hj⟩ := ge
-  have jpos : 0 < j := by
-    apply Nat.pos_of_ne_zero
-    intro zero
-    rw [zero, mul_zero] at hj
-    exact hm.ne' hj
-  have jbound : j ≤ 78/g := (Nat.le_div_iff_mul_le hg).mpr (by simpa [hj, Nat.mul_comm] using hE)
-  have sg : g*period = s := Nat.mul_div_cancel' gs
-  have bg : g*x = 2*b := Nat.mul_div_cancel' gb
-  have pm : 0 < period := by
-    apply Nat.pos_of_ne_zero
-    intro zero
-    rw [zero, mul_zero] at sg
-    exact hs.ne sg
-  have maxm : m ≤ hi := (Nat.le_div_iff_mul_le hb).mpr <| by
-    rw [Nat.mul_comm]
-    omega
-  have div' : period ∣ x*m+j := by
-    have d : g*period ∣ g*(x*m+j) := by
-      rw [sg, Nat.mul_add, ← Nat.mul_assoc, bg, ← hj]
-      exact hdiv
-    exact Nat.dvd_of_mul_dvd_mul_left hg d
-  have finish (k : ℕ) (u : Bool) (good : u = true → (x*k+1)%period = 0)
-      (pass : scanE g period k lo hi low.bits u (78/g) = true) :
-      low.bits.testBit E = true := by
-    rcases scanE_at pass jpos jbound with excluded | bit | ⟨used, outside⟩
-    · exact (excluded (hj ▸ hmod)).elim
-    · simpa [hj] using bit
-    · have eq := linear_branch_residue div' (good used)
-      rw [within_residue pm hl maxm eq] at outside
-      contradiction
-  change (if period > hi/8 ∧ 1 < period then
-    scanE g period (negInv x period) lo hi low.bits
-      (decide ((x*negInv x period+1)%period = 0)) (78/g)
-    else scanE g period 0 lo hi low.bits false (78/g)) = true at h
-  split at h
-  · exact finish (negInv x period) _ (fun checked => of_decide_eq_true checked) h
-  · exact finish 0 false (by simp) h
-
 private theorem valid_add {b d : ℕ} {s : Replay.Low} (h : Low.Valid b s)
     (fresh : d ∉ s.ds) (hd : d ∣ b) : Low.Valid b (addOne s d) := by
   unfold addOne
@@ -3175,41 +1797,13 @@ theorem valid_extend {p b e : ℕ} {base : Replay.Low} (_hb : 0<b) (hp : p.Prime
   unfold extend
   split
   · exact hv.mono (dvd_mul_right ..)
-  · exact valid_stages hp.pos hpb hv e
-
-private theorem singles_bit {b s lo bits q E : ℕ} (de : s<2*b) (low : lo≤q) (cap : b*q<10^21)
-    (le : E≤78) (md : E%4=2) (eq : E+(2*b-s)*q=s) (h : singles b s lo bits=true) :
-    bits.testBit E=true := by
-  have unit : 0<2*b-s := by omega
-  have diff : s-E=(2*b-s)*q := by omega
-  have comp : (s-E)/(2*b-s)=q := by rw [diff, Nat.mul_div_cancel_left _ unit]
-  have mult : (s-E)%(2*b-s)=0 := by simp [diff]
-  have idx : E/4 ∈ List.range 20 := List.mem_range.mpr (by omega)
-  have num : 4*(E/4)+2=E := by omega
-  simp only [singles,List.all_eq_true] at h
-  specialize h (E/4) idx
-  rw [num] at h
-  simp only [Bool.or_eq_true,decide_eq_true_eq,comp,mult] at h
-  rcases h with h | h
-  · exact h
-  · omega
-
-private theorem powers_bit {b s lo bits q e E : ℕ} (low : lo≤q) (cap : b*q^e<10^21)
-    (le : E≤78) (md : E%4=2) (_pos : 0<E) (ee : 2≤e) (eb : e<49)
-    (qe : q=s/(2*b-s)+1) (eq : s*geom q e = 2*(b*q^e)+E) (h : powers b s lo bits=true) :
-    bits.testBit E=true := by
-  have qp : 0 < q := by
-    rw [qe]
-    exact Nat.succ_pos _
-  have bound2 := (Nat.mul_le_mul_left b (Nat.pow_le_pow_right qp ee)).trans_lt cap
-  have ea : s*geom q e-2*(b*q^e)=E := by omega
-  simp only [powers,←qe,not_lt_of_ge low,not_le_of_gt bound2,false_or,decide_false,
-    Bool.false_or,List.all_eq_true] at h
-  specialize h e (List.mem_range.mpr eb)
-  simp only [Bool.or_eq_true,decide_eq_true_eq,ea] at h
-  rcases h with h | h
-  · omega
-  · exact h
+  · split
+    · next he =>
+      apply valid_add (hv.mono (dvd_mul_right ..))
+      · exact fun hm => hpb (hv.2.2 p hm)
+      · exact (dvd_pow_self p he.2.ne').trans (dvd_mul_left _ _)
+    · exact (valid_stages hp.pos hpb hv _).mono
+        (Nat.mul_dvd_mul_left _ (pow_dvd_pow p (min_le_left _ _)))
 
 private theorem deficient_of_sigma {b : ℕ} (h : sigma 1 b < 2*b) : b.Deficient := by
   rw [sigma_one_apply,Nat.sum_divisors_eq_sum_properDivisors_add_self] at h
@@ -3217,10 +1811,9 @@ private theorem deficient_of_sigma {b : ℕ} (h : sigma 1 b < 2*b) : b.Deficient
   change b.properDivisors.sum id<b
   omega
 
-theorem last_bit {n E lo q e : ℕ} {pre : List (ℕ×ℕ)} {u : Replay.Low}
-    (f : Actual n (pre++[(q,e)])) (floor : lo≤q) (cap : n<10^21) (le : E≤78)
-    (md : E%4=2) (pos : 0<E) (eq : sigma 1 n=2*n+E)
-    (checked : last (factValue pre) (factSigma pre) lo u.bits = true) : u.bits.testBit E = true := by
+theorem early_false {n E q e : ℕ} {pre : List (ℕ×ℕ)}
+    (f : Actual n (pre++[(q,e)])) (cap : n<10^21) (le : E≤78)
+    (eq : sigma 1 n=2*n+E) : early (factValue pre) (factSigma pre) = false := by
   let b := factValue pre
   let s := factSigma pre
   have num : b*q^e=n := by simpa [b,factValue_append_factors,factValue] using f.value
@@ -3230,82 +1823,58 @@ theorem last_bit {n E lo q e : ℕ} {pre : List (ℕ×ℕ)} {u : Replay.Low}
   have hp := f.factors (q,e) (List.mem_append_right _ (.head _))
   obtain ⟨vp,_,cop⟩ := factValid_append_split f.valid
   have sEq : sigma 1 b=s := sigmaFact pre vp
-  have ex : e<49 := by
-    have qp := hp.1.two_le
-    have qo := hp.2.1
-    have three : 3≤q := by rcases qo with ⟨k,hk⟩; omega
-    by_contra! large
-    have p := (Nat.pow_le_pow_left three 49).trans
-      (Nat.pow_le_pow_right hp.1.pos large)
-    have bpos := factValue_pos_of_valid vp
-    have bd := p.trans (Nat.le_mul_of_pos_left (q^e) bpos)
-    change 3^49≤b*q^e at bd
-    rw [num] at bd
-    norm_num at bd
-    omega
   have deficient : s<2*b := f.deficientPrefix (by simp)
   have bp : b.Deficient := deficient_of_sigma (sEq ▸ deficient)
   have cp : b.Coprime q := by
     apply cop.of_dvd_right
     simp only [factValue,mul_one]
     exact dvd_pow_self q hp.2.2.ne'
-  simp only [last,Bool.and_eq_true] at checked
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp ok
   by_cases one : e=1
   · subst e
     rw [pow_one] at num
     have he : sigma 1 (b*q) = 2*(b*q)+E := by simpa only [num] using eq
     have hh := simple_last_equation hp.1 cp bp he
     rw [sEq] at hh
-    exact singles_bit deficient floor (num ▸ cap) le md hh checked.1
+    have hs : 79 ≤ s%(2*b-s) := Nat.le_of_ble_eq_true h1
+    have rem : s%(2*b-s) ≤ E := by
+      calc
+        _ = (E+(2*b-s)*q)%(2*b-s) := congrArg (· % (2*b-s)) hh.symm
+        _ = E%(2*b-s) := Nat.add_mul_mod_self_left ..
+        _ ≤ E := Nat.mod_le _ _
+    omega
   · have ee : 2≤e := by have := hp.2.2; omega
     have d1 := f.deficientPartial (u:=1) (by omega : 1<e)
     simp only [pow_one] at d1
     have ab : (b*q^e).Abundant := num ▸ f.abundant
     have qval := last_prime_of_deficient_prefix hp.1 cp bp (deficient_of_sigma d1) ab
     rw [sEq] at qval
-    exact powers_bit floor (num ▸ cap) le md pos ee ex qval sg checked.2
-
+    change q = s/(2*b-s)+1 at qval
+    have bad : 2*b*(q*q)+79 ≤ s*(q*q+q+1) := by
+      rw [qval]
+      exact Nat.le_of_ble_eq_true h2
+    have bound : s*geom q 2 ≤ 2*(b*q^2)+78 := by
+      rcases eq_or_lt_of_le ee with same | lt
+      · subst e
+        rw [sg]
+        exact Nat.add_le_add_left le _
+      · have hsq : s*geom q 2 < 2*(b*q^2) := (f.partialBounds cap ee (Or.inl lt)).2
+        omega
+    have g : geom q 2 = q*q+q+1 := by
+      simp [geom, Finset.sum_range_succ, pow_two]
+      ring
+    rw [g, ←Nat.mul_assoc, pow_two] at bound
+    omega
 
 end OMA.WeirdTen.Narrow
 end
 
 section
 /- Guarded variant of the prime-atlas extraction from the existing eleven- and twelve-factor replay. -/
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve
+open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve
 namespace OMA.WeirdTen.Low
-private theorem geom_succ12 (p k : ℕ) : geom p (k+1) = geom p k * p + 1 := by
-  unfold geom
-  rw [geom_sum_succ,Nat.mul_comm p]
-
-private theorem powers12_extract {k s p u fuel done target : ℕ} {step : ℕ→ℕ→ℕ→Bool}
-    (gt : done < target) (hmax : target ≤ done+fuel)
-    (live : ∀ i, done < i → i ≤ target → k*p^i*u < 10^21 ∧ s*geom p i < 2*(k*p^i))
-    (ok : powers12 k s p u step fuel done (p^done) (geom p done)=true) :
-    step target (k*p^target) (s*geom p target)=true := by
-  induction fuel generalizing done with
-  | zero => omega
-  | succ fuel ih =>
-    obtain ⟨cap,defi⟩ := live (done+1) (by omega) (by omega)
-    have pass : ¬(10^21 ≤ k*p^(done+1)*u ∨ 2*(k*p^(done+1)) ≤ s*geom p (done+1)) := by omega
-    rw [powers12,←pow_succ,←geom_succ12,if_neg pass,Bool.and_eq_true] at ok
-    rcases eq_or_lt_of_le (show done+1 ≤ target by omega) with eq | lt
-    · exact eq ▸ ok.1
-    · exact ih lt (by omega) (fun i h => live i (by omega)) ok.2
-
-private theorem exp_lt_49 {n p e : ℕ} {pre tail : List (ℕ × ℕ)}
-    (f : Actual n (pre ++ (p,e)::tail)) (cap : n < 10^21) : e < 49 := by
-  have h := f.factors (p,e) (List.mem_append_right _ (.head _))
-  have p2 : 2 ≤ p := h.1.two_le
-  have odd : ¬2∣p := h.2.1.not_two_dvd_nat
-  have p3 : 3 ≤ p := by omega
-  have vp := factValue_pos_of_valid (factValid_append_split f.valid).1
-  have vd := Nat.le_of_dvd f.abundant.pos (f.partialDvd (u:=e) le_rfl)
-  by_contra! he
-  have low : 3^49  ≤  p^e := (Nat.pow_le_pow_left p3 _).trans (Nat.pow_le_pow_right (by omega) he)
-  have up := Nat.le_mul_of_pos_left (p^e) vp
-  have huge : 10^21  ≤  3^49 := by decide
-  omega
-
 theorem guard_extract {n p e : ℕ} {pre tail : List (ℕ × ℕ)}
     (f : Actual n (pre ++ (p,e)::tail)) (cap : n < 10^21) (nonempty : tail ≠ [])
     {lo v : ℕ} {ps : List ℕ} (A : Atlas lo v ps) (low : 2 ≤ lo) (lp : lo ≤ p)
@@ -3356,7 +1925,7 @@ end OMA.WeirdTen.Low
 end
 
 section
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve OMA.WeirdEleven
+open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve OMA.WeirdEleven
 namespace OMA.WeirdTen.Low
 
 private theorem pair_ok {b s E p q : ℕ} (hs : 0<s) (pq : p≤q)
@@ -3480,92 +2049,8 @@ end OMA.WeirdTen.Low
 end
 
 section
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve
-
-namespace OMA.WeirdEleven
-
-def ClosedBitsSound : Prop :=
-  ∀ {b s m E lo : ℕ} {low : Replay.Low},
-    0 < b → 0 < s → (s ∣ 2 * b * m + E) → lo ≤ m → b * m < 10^21 →
-    E ≤ 390 → E % 4 = 2 → 0 < E →
-    Replay.closed b s lo low = true → low.bits.testBit E = true
-
-private theorem close_prefix (sound : ClosedBitsSound) {n E lo v : ℕ} {pre tail : List (ℕ×ℕ)}
-    {low : Replay.Low} {ps : List ℕ} (cap : n<10^21) (small : E≤390)
-    (modfour : E%4=2) (pos : 0<E) (eqn : sigma 1 n = 2*n+E)
-    (f : Actual n (pre++tail)) (ne : tail≠[]) (vec : Replay.Low.Valid (factValue pre) low)
-    (atlas : Atlas lo v ps) (floor : 2≤lo) (floors : ∀ a∈tail, lo≤a.1)
-    (ok : Replay.closed (factValue pre) (factSigma pre) (minRest12 v tail.length ps).1 low = true) :
-    n.Pseudoperfect := by
-  obtain ⟨hp,ht,hc⟩ := factValid_append_split f.valid
-  have bp := factValue_pos_of_valid hp
-  have sp : 0<factSigma pre := (sigmaFact pre hp) ▸ sigma_pos 1 _ bp.ne'
-  have val := f.value
-  rw [factValue_append_factors] at val
-  have sg := f.sigma_eq
-  rw [factSigma_append] at sg
-  have dv : factSigma pre ∣ 2*(factValue pre)*(factValue tail)+E := by
-    rw [Nat.mul_assoc, val, ← eqn, sg]
-    exact dvd_mul_right _ _
-  have bit := sound bp sp dv (f.minRest_le atlas floor floors) (val ▸ cap) small modfour pos ok
-  have mp := factValue_one_lt_of_nonempty ht
-    (fun a ha => (f.factors a (List.mem_append_right pre ha)).2.2) ne
-  exact vec.pseudo bp ⟨_,val.symm⟩ (val ▸ (by simpa using Nat.mul_lt_mul_of_pos_left mp bp)) eqn bit
-
-/-- Every branch reached by the canonical prime factorization is visited by the
-checker. A final true node gives a divisor subset witnessing pseudoperfectness. -/
-theorem replay_sound (sound : ClosedBitsSound) {n E v : ℕ} (cap : n<10^21)
-    (small : E≤390) (modfour : E%4=2) (pos : 0<E) (eqn : sigma 1 n = 2*n+E)
-    (r : ℕ) {pre tail : List (ℕ×ℕ)} {lo : ℕ} {low : Replay.Low} {ps : List ℕ}
-    (len : tail.length=r) (f : Actual n (pre++tail))
-    (vec : Replay.Low.Valid (factValue pre) low)
-    (atlas : Atlas lo v ps) (floor : 2≤lo) (floors : ∀ a∈tail, lo≤a.1)
-    (ok : Replay.replay v r (factValue pre) (factSigma pre) low ps = true) :
-    n.Pseudoperfect := by
-  induction r generalizing pre tail lo low ps with
-  | zero => simp [Replay.replay] at ok
-  | succ r ih =>
-    have ne : tail ≠ [] := by rintro rfl; simp at len
-    have no := f.cut12_false cap atlas floor floors
-    rw [len] at no
-    simp only [Replay.replay, no, Bool.false_or] at ok
-    split at ok
-    · rename_i closed
-      exact close_prefix sound cap small modfour pos eqn f ne vec atlas floor floors (len ▸ closed)
-    · cases r with
-      | zero => simp at ok
-      | succ j =>
-        simp only [Nat.succ_ne_zero, ↓reduceIte] at ok
-        cases tail with
-        | nil => contradiction
-        | cons a t =>
-          obtain ⟨p,e⟩ := a
-          have len' : t.length=j+1 := by simpa using len
-          have ne' : t≠[] := by rintro rfl; simp at len'
-          rw [← len'] at ok
-          obtain ⟨post,atlas',check⟩ := f.primes12_extract cap ne' atlas floor (floors (p,e) (.head _)) ok
-          let pre' := pre++[(p,e)]
-          have f' : Actual n (pre'++t) := by simpa [pre'] using f
-          obtain ⟨vp, vt, cop⟩ := factValid_append_split f.valid
-          have hp := f.factors (p,e) (List.mem_append_right pre (.head _))
-          have pd : p ∣ factValue ((p,e)::t) :=
-            (dvd_pow_self p hp.2.2.ne').trans (dvd_mul_right ..)
-          have fresh := hp.1.coprime_iff_not_dvd.mp (cop.of_dvd_right pd).symm
-          have next := Replay.Low.valid_extend (e:=e) (factValue_pos_of_valid vp) hp.1 fresh vec
-          have larger := (List.pairwise_cons.mp (List.pairwise_append.mp f.sorted).2.1).1
-          refine ih (low := Replay.Low.extend p e low) len' f' ?_ atlas'
-            (by have := hp.1.two_le; omega) (fun a ha => larger a ha) ?_
-          · simpa [pre',factValue_append_factors,factValue] using next
-          · simpa [pre',factValue_append_factors,factSigma_append,factValue,factSigma,len'] using check
-
-end OMA.WeirdEleven
-end
-
-section
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
+open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
 namespace OMA.WeirdTen.Rapid
-open OMA.WeirdTen.Narrow (last_bit valid_extend extend)
-open OMA.WeirdTen.Low (guard_extract overflow_bit)
 private theorem within_residue {m period lo hi r : ℕ} (hp : 0 < period)
     (hl : lo ≤ m) (hh : m ≤ hi) (hr : r = m%period) :
     residueOut period lo hi r = false := by
@@ -3576,8 +2061,12 @@ private theorem within_residue {m period lo hi r : ℕ} (hp : 0 < period)
   have hmul : (m/period)*period ≤ hi - m%period := by omega
   have hdiv := (Nat.le_div_iff_mul_le hp).mpr hmul
   have hlast := Nat.mul_le_mul_right period hdiv
-  simp only [residueOut, decide_eq_false_iff_not, not_or, not_lt]
-  omega
+  have first : m%period ≤ hi := by omega
+  have second : lo ≤ m%period + (hi-m%period)/period*period := by omega
+  change (!(Nat.ble (m%period) hi) ||
+    !(Nat.ble lo (m%period + (hi-m%period)/period*period))) = false
+  rw [Nat.ble_eq_true_of_le first, Nat.ble_eq_true_of_le second]
+  rfl
 
 private theorem linear_branch_residue {x m h k period : ℕ}
     (hleft : period ∣ x*m+h) (hinv : (x*k+1)%period=0) :
@@ -3587,6 +2076,67 @@ private theorem linear_branch_residue {x m h k period : ℕ}
   have r := (ZMod.natCast_eq_zero_iff _ period).mpr (Nat.dvd_of_mod_eq_zero hinv)
   push_cast at l r ⊢
   linear_combination (k : ZMod period)*l - (m : ZMod period)*r
+
+/-- If s divides a₀*m+E, two consecutive Euclidean remainders a,b carry
+coefficients u,v with s = b*u + a*v. In particular, the next positive-side
+remainder r is paired with k > 0 such that b*k ≤ s and s divides r*m+k*E.
+For 2*hi*r ≤ s and b > 156 the latter number is strictly between 0 and s. -/
+private theorem gap_false {m E s limit hi : ℕ}
+    (hm : m ≤ hi) (he : 0 < E) (le : E ≤ 78) (lim : 2*hi*limit ≤ s)
+    (fuel a b u v : ℕ) (hp : 0 < u) (det : b*u+a*v = s)
+    (left : (a : ZMod s)*m + u*E = 0) (right : (b : ZMod s)*m = v*E) :
+    gap limit fuel a b = false := by
+  induction fuel generalizing a b u v with
+  | zero => rfl
+  | succ fuel ih =>
+    let r := a%b
+    let k := u+(a/b)*v
+    have pos : 0 < k := Nat.lt_of_lt_of_le hp (Nat.le_add_right ..)
+    have step : b*k+r*v = s := by
+      calc
+        _ = b*u+(a%b+b*(a/b))*v := by unfold k r; ring
+        _ = s := by rw [Nat.mod_add_div, det]
+    have rel : (r : ZMod s)*m + k*E = 0 := by
+      have z := congrArg (Nat.cast : ℕ → ZMod s) (Nat.mod_add_div a b)
+      unfold k r
+      push_cast at z ⊢
+      linear_combination left + (m : ZMod s)*z - ((a/b : ℕ) : ZMod s)*right
+    change cond (Nat.ble r limit) (!(Nat.ble b 156)) (gap limit fuel r (b%r)) = false
+    by_cases small : r ≤ limit
+    · rw [Nat.ble_eq_true_of_le small]
+      have close : b ≤ 156 := by
+        by_contra! large
+        have dv : s ∣ r*m+k*E := by
+          apply (ZMod.natCast_eq_zero_iff _ _).mp
+          push_cast
+          exact rel
+        have nonzero : 0 < r*m+k*E := by have := Nat.mul_pos pos he; omega
+        have first : 2*(r*m) ≤ s := by
+          calc
+            _ = 2*m*r := by ring
+            _ ≤ 2*hi*limit := Nat.mul_le_mul (Nat.mul_le_mul_left _ hm) small
+            _ ≤ s := lim
+        have second : 2*(k*E) < s := by
+          calc
+            _ = 2*E*k := by ring
+            _ < b*k := Nat.mul_lt_mul_of_pos_right (by omega) pos
+            _ ≤ s := by omega
+        have := Nat.le_of_dvd nonzero dv
+        omega
+      rw [Nat.ble_eq_true_of_le close]
+      rfl
+    · rw [Bool.eq_false_iff.mpr (mt Nat.le_of_ble_eq_true small)]
+      let t := v+(b/r)*k
+      have step' : b%r*k+r*t = s := by
+        calc
+          _ = (b%r+r*(b/r))*k+r*v := by unfold t; ring
+          _ = s := by rw [Nat.mod_add_div, step]
+      have rel' : ((b%r : ℕ) : ZMod s)*m = t*E := by
+        have z := congrArg (Nat.cast : ℕ → ZMod s) (Nat.mod_add_div b r)
+        unfold t
+        push_cast at z ⊢
+        linear_combination right + (m : ZMod s)*z - ((b/r : ℕ) : ZMod s)*rel
+      exact ih r (b%r) k t pos step' rel rel'
 
 /-- A branch closed by scanning all feasible excesses and their congruence classes
 already has a subset-sum bit for the actual excess. -/
@@ -3631,151 +2181,53 @@ theorem closed_bits {b s m E lo : ℕ} {low : Replay.Low} (hb : 0 < b) (hs : 0 <
       z.testBit (g*j) = true := by
     have h' := congrArg (fun n : ℕ => n.testBit (g*j)) hz
     simpa only [Nat.testBit_and,hits,Bool.and_true] using h'
-  unfold closed at h
-  change (if 78 < g then _ else _) = true at h
-  rw [if_neg (by omega : ¬78 < g)] at h
-  dsimp only at h
-  split at h
-  · rename_i covered
-    exact hj ▸ bits_at low.bits (beq_iff_eq.mp covered)
-  · split at h
-    · simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-      obtain ⟨hinv,passed⟩ := h
-      let k := inverse x period
-      have good : (x*k+1)%period=0 := hinv
-      have actual := linear_branch_residue div' good
-      split at passed
-      · rename_i cover
-        by_cases one : j=1
-        · subst j
-          simp only [mul_one] at actual
-          have no := within_residue pm hl maxm actual
-          change residueOut period lo hi (k%period)=true at passed
-          simp_all
-        · have b' := bits_at (low.bits ||| (1 <<< g)) (beq_iff_eq.mp cover)
-          have diff : g ≠ g*j := by
-            have hlt := Nat.mul_lt_mul_of_pos_left (by omega : 1<j) hg
-            simpa using hlt.ne
-          rw [hj]
-          simpa [Nat.testBit_or,Nat.shiftLeft_eq,diff] using b'
-      · have got := List.all_eq_true.mp passed j mem
+  simp only [closed, Bool.or_eq_true] at h
+  rcases h with large | covered | gapHit | rest
+  · change (!(Nat.ble g 78)) = true at large
+    rw [Nat.ble_eq_true_of_le gu] at large
+    contradiction
+  · exact hj ▸ bits_at low.bits (Nat.eq_of_beq_eq_true covered)
+  · have hit := (Bool.and_eq_true_iff.mp gapHit).2
+    have first : ((2*b : ℕ) : ZMod s)*m + (1 : ℕ)*E = 0 := by
+      have eq := (ZMod.natCast_eq_zero_iff _ _).mpr hdiv
+      push_cast at eq ⊢
+      simpa only [one_mul] using eq
+    have bound : 2*hi*(s/(2*hi)) ≤ s := Nat.mul_div_le _ _
+    have no := gap_false maxm hm hE bound 24 (2*b) s 1 0 (by decide) (by simp)
+      first (by simp)
+    exact (Bool.false_ne_true (no.symm.trans hit)).elim
+  · obtain ⟨_,pass⟩ := Bool.and_eq_true_iff.mp rest
+    obtain ⟨hinv,passed⟩ := Bool.and_eq_true_iff.mp pass
+    let k := Replay.negInv x period
+    have good : (x*k+1)%period=0 := Nat.eq_of_beq_eq_true hinv
+    have actual := linear_branch_residue div' good
+    rw [Bool.cond_eq_ite] at passed
+    split at passed
+    · rename_i cover
+      by_cases one : j=1
+      · subst j
+        simp only [mul_one] at actual
         have no := within_residue pm hl maxm actual
-        change (low.bits.testBit (g*j) || residueOut period lo hi ((k*j)%period)) = true at got
-        simpa only [no,Bool.or_false,hj] using got
-    · contradiction
-
-private theorem close_prefix {n E lo v : ℕ} {pre tail : List (ℕ×ℕ)}
-    {low : Replay.Low} {ps : List ℕ} (cap : n<10^21) (small : E≤78)
-    (modfour : E%4=2) (pos : 0<E) (eqn : sigma 1 n = 2*n+E)
-    (f : Actual n (pre++tail)) (ne : tail≠[]) (vec : Replay.Low.Valid (factValue pre) low)
-    (atlas : Atlas lo v ps) (floor : 2≤lo) (floors : ∀ a∈tail, lo≤a.1)
-    (ok : closed (factValue pre) (factSigma pre) (minRest12 v tail.length ps).1 low = true) :
-    n.Pseudoperfect := by
-  obtain ⟨hp,ht,hc⟩ := factValid_append_split f.valid
-  have bp := factValue_pos_of_valid hp
-  have sp : 0<factSigma pre := (sigmaFact pre hp) ▸ sigma_pos 1 _ bp.ne'
-  have val := f.value
-  rw [factValue_append_factors] at val
-  have sg := f.sigma_eq
-  rw [factSigma_append] at sg
-  have dv : factSigma pre ∣ 2*(factValue pre)*(factValue tail)+E := by
-    rw [Nat.mul_assoc, val, ← eqn, sg]
-    exact dvd_mul_right _ _
-  have bit := closed_bits bp sp dv (f.minRest_le atlas floor floors) (val ▸ cap) small modfour pos ok
-  have mp := factValue_one_lt_of_nonempty ht
-    (fun a ha => (f.factors a (List.mem_append_right pre ha)).2.2) ne
-  exact vec.pseudo bp ⟨_,val.symm⟩ (val ▸ (by simpa using Nat.mul_lt_mul_of_pos_left mp bp)) eqn bit
-
-private theorem bit_gives_pseudo {n E : ℕ} {pre tail : List (ℕ×ℕ)} {low : Replay.Low}
-    (f : Actual n (pre++tail)) (ne : tail≠[]) (vec : Replay.Low.Valid (factValue pre) low)
-    (eqn : sigma 1 n=2*n+E) (bit : low.bits.testBit E=true) : n.Pseudoperfect := by
-  obtain ⟨hp,ht,_⟩ := factValid_append_split f.valid
-  have bp := factValue_pos_of_valid hp
-  have val := f.value
-  rw [factValue_append_factors] at val
-  have mp := factValue_one_lt_of_nonempty ht
-    (fun a ha => (f.factors a (List.mem_append_right pre ha)).2.2) ne
-  exact vec.pseudo bp ⟨_,val.symm⟩ (val ▸ (by simpa using Nat.mul_lt_mul_of_pos_left mp bp)) eqn bit
-
-theorem run_sound {n E v : ℕ} (cap : n<10^21) (small : E≤78)
-    (modfour : E%4=2) (pos : 0<E) (eqn : sigma 1 n=2*n+E)
-    (r : ℕ) {pre tail : List (ℕ×ℕ)} {lo : ℕ} {low : Replay.Low} {ps : List ℕ}
-    (len : tail.length=r) (f : Actual n (pre++tail))
-    (vec : Replay.Low.Valid (factValue pre) low)
-    (atlas : Atlas lo v ps) (floor : 2≤lo) (floors : ∀ a∈tail, lo≤a.1)
-    (ok : run v r (factValue pre) (factSigma pre) low ps = true) : n.Pseudoperfect := by
-  induction r generalizing pre tail lo low ps with
-  | zero => simp [run] at ok
-  | succ r ih =>
-    have ne : tail≠[] := by rintro rfl; simp at len
-    have no := f.cut12_false cap atlas floor floors
-    rw [len] at no
-    simp only [run, no,Bool.false_or] at ok
-    split at ok
-    · rename_i closed
-      exact close_prefix cap small modfour pos eqn f ne vec atlas floor floors (len ▸ closed)
-    · by_cases zero : r=0
-      · subst r
-        simp only [if_true] at ok
-        obtain ⟨⟨q,e⟩,rfl⟩ := List.length_eq_one_iff.mp len
-        have bound : (minRest12 v 1 ps).1≤q := by
-          have prime := (f.factors (q,e) (List.mem_append_right pre (.head _))).1
-          have lq := floors (q,e) (.head _)
-          cases ps with
-          | nil =>
-            change v^1≤q
-            rw [pow_one]
-            by_contra! lt
-            exact List.not_mem_nil (atlas.complete q prime lq lt)
-          | cons p ps => simpa [minRest12] using atlas.head_le prime lq
-        apply bit_gives_pseudo f ne vec eqn
-        exact last_bit f bound cap (by omega) modfour pos eqn ok
-      · simp only [if_neg zero] at ok
-        cases tail with
-        | nil => contradiction
-        | cons a t =>
-          obtain ⟨p,e⟩ := a
-          have tlen : t.length=r := by simpa using len
-          have nt : t≠[] := by rintro rfl; simp_all
-          let step := fun p e x y post => run v r x y (extend p e low) post
-          have finish (post : List ℕ) (a' : Atlas (p+1) v post)
-              (check : step p e (factValue pre*p^e) (factSigma pre*geom p e) post = true) :
-              n.Pseudoperfect := by
-            let pre' := pre++[(p,e)]
-            have f' : Actual n (pre'++t) := by simpa [pre'] using f
-            obtain ⟨vp, _, cop⟩ := factValid_append_split f.valid
-            have hp := f.factors (p,e) (List.mem_append_right pre (.head _))
-            have pd : p ∣ factValue ((p,e)::t) :=
-              (dvd_pow_self p hp.2.2.ne').trans (dvd_mul_right ..)
-            have fresh := hp.1.coprime_iff_not_dvd.mp (cop.of_dvd_right pd).symm
-            have next := valid_extend (e:=e) (factValue_pos_of_valid vp) hp.1 fresh vec
-            have larger := (List.pairwise_cons.mp (List.pairwise_append.mp f.sorted).2.1).1
-            refine ih (low:=extend p e low) tlen f' ?_ a'
-              (by have := hp.1.two_le; omega) (fun a ha => larger a ha) ?_
-            · simpa [pre',factValue_append_factors,factValue] using next
-            · simpa [pre',step,factValue_append_factors,factSigma_append,factValue,factSigma] using check
-          by_cases one : r=1
-          · simp only [if_pos one] at ok
-            have ts : t.length=1 := tlen.trans one
-            rw [←ts] at ok
-            rcases guard_extract f cap nt atlas floor (floors _ (.head _)) ok with outside | inner
-            · obtain ⟨⟨q,c⟩,rfl⟩ := List.length_eq_one_iff.mp ts
-              exact bit_gives_pseudo f ne vec eqn (overflow_bit f outside.2 cap small modfour eqn outside.1)
-            · obtain ⟨post,atls,ch⟩ := inner
-              exact finish post atls ch
-          · simp only [if_neg one] at ok
-            rw [←tlen] at ok
-            obtain ⟨post,atls,ch⟩ := f.primes12_extract cap nt atlas floor (floors _ (.head _)) ok
-            exact finish post atls (by simpa [step,tlen] using ch)
-
+        change residueOut period lo hi (k%period)=true at passed
+        exact (Bool.false_ne_true (no.symm.trans passed)).elim
+      · have b' := bits_at (low.bits ||| (1 <<< g)) (Nat.eq_of_beq_eq_true cover)
+        have diff : g ≠ g*j := by
+          have hlt := Nat.mul_lt_mul_of_pos_left (by omega : 1<j) hg
+          simpa using hlt.ne
+        rw [hj]
+        simpa [Nat.testBit_or,Nat.shiftLeft_eq,diff] using b'
+    · have got := List.all_eq_true.mp passed j mem
+      have no := within_residue pm hl maxm actual
+      change (low.bits.testBit (g*j) || residueOut period lo hi ((k*j)%period)) = true at got
+      simpa only [no,Bool.or_false,hj] using got
 
 end OMA.WeirdTen.Rapid
 end
 
 section
-open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
+open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve OMA.WeirdEleven OMA.WeirdEleven.Replay
 namespace OMA.WeirdTen.Combo
-open OMA.WeirdTen.Narrow (last_bit valid_extend extend)
+open OMA.WeirdTen.Narrow (valid_extend extend)
 open OMA.WeirdTen.Low (guard_extract overflow_bit)
 
 private theorem headAtlas {lo v : ℕ} {ps : List ℕ} (h : Atlas lo v ps) :
@@ -3857,27 +2309,21 @@ theorem run_sound {test : Test} (htest : Sound test) {n E v : ℕ} (cap : n<10^2
     have ne : tail≠[] := by rintro rfl; simp at len
     have no := f.cut12_false cap atlas floor floors
     rw [len] at no
-    simp only [run, no,Bool.false_or] at ok
+    simp only [run, no, Bool.or_false] at ok
+    split at ok
+    · rename_i testLast
+      obtain ⟨zr, hit⟩ := Bool.and_eq_true_iff.mp testLast
+      have z : r=0 := Nat.eq_of_beq_eq_true zr
+      subst r
+      obtain ⟨⟨q,e⟩,rfl⟩ := List.length_eq_one_iff.mp len
+      exact (Bool.false_ne_true ((Narrow.early_false f cap small eqn).symm.trans hit)).elim
     split at ok
     · rename_i closed
       apply bit_gives_pseudo f ne vec eqn
       exact branch_bits htest cap small modfour pos eqn f ne atlas floor floors (len ▸ closed)
     · by_cases zero : r=0
       · subst r
-        simp only [if_true] at ok
-        obtain ⟨⟨q,e⟩,rfl⟩ := List.length_eq_one_iff.mp len
-        have bound : (minRest12 v 1 ps).1≤q := by
-          have prime := (f.factors (q,e) (List.mem_append_right pre (.head _))).1
-          have lq := floors (q,e) (.head _)
-          cases ps with
-          | nil =>
-            change v^1≤q
-            rw [pow_one]
-            by_contra! lt
-            exact List.not_mem_nil (atlas.complete q prime lq lt)
-          | cons p ps => simpa [minRest12] using atlas.head_le prime lq
-        apply bit_gives_pseudo f ne vec eqn
-        exact last_bit f bound cap (by omega) modfour pos eqn ok
+        simp at ok
       · simp only [if_neg zero] at ok
         cases tail with
         | nil => contradiction
@@ -3916,25 +2362,20 @@ theorem run_sound {test : Test} (htest : Sound test) {n E v : ℕ} (cap : n<10^2
             obtain ⟨post,atls,ch⟩ := f.primes12_extract cap nt atlas floor (floors _ (.head _)) ok
             exact finish post atls (by simpa [step,tlen] using ch)
 
-
 end OMA.WeirdTen.Combo
 end
 
 section
 namespace OMA.WeirdTen.PairTab
 
-def labels9 : List (List Nat) := [[0, 0, 0, 0, 0, 0, 0], [1, 2, 16, 18, 19, 20, 22], [11, 24, 29, 29, 32, 32, 33], [7, 12, 27, 30, 33, 33, 33], [3, 9, 13, 28, 33, 33, 33], [4, 5, 10, 14, 33, 33, 33], [6, 8, 21, 23, 33, 33, 33], [15, 17, 25, 26, 33, 33, 33], [11, 24, 29, 31, 33, 33, 33], [7, 12, 27, 30, 33, 33, 33], [3, 9, 13, 28, 33, 33, 33]]
-
-def masks9 : List Nat := [1024, 7083551978303306860544, 7304912916533670321152, 344760425935222077719040, 344778872695788461638144, 344871106417806276907520, 344889553151434625910272, 345037127095503087337984, 345516742471930983269888, 345645869655433060778496, 345904124099403029403136, 345922570810903706739200, 346291505693202531627520, 346937141758872110232064, 347084715720257879668224, 347103162433682702338560, 347315299683148125715456, 347324523371913065799168, 347352193188887730879488, 347942489038828855426048, 347942489038828855491584, 347970159437582644403712, 348237636944283086355456, 348265307343036875267584, 348874049869294304799232, 349132304313264273423872, 349150751058437494668800, 349261431496766350932480, 349298325002505956096512, 349390558712978899123712, 349409005458152120368640, 349427452218718504287744, 349427452218718504353280, 349445898963891725532672]
-
-def labels16 : List (List Nat) := [[0, 0, 0, 0, 0, 0, 0], [3, 4, 5, 6, 7, 8, 9], [10, 12, 13, 16, 17, 19, 19], [2, 11, 14, 15, 18, 19, 19], [1, 2, 11, 14, 15, 18, 19], [1, 1, 2, 11, 14, 15, 18], [1, 1, 1, 2, 11, 14, 15], [1, 1, 1, 1, 2, 11, 14], [1, 1, 1, 1, 1, 2, 11], [1, 1, 1, 1, 1, 1, 2], [1, 1, 1, 1, 1, 1, 1]]
-
-def masks16 : List Nat := [131072, 1766847065189760469009379982608079610317941132319476720227247324252930048, 1766847170502052137566566686235098064812212975757201008395684192836452352, 1766853804765051509562104652000201095096577349435738236217510865410457600, 1766853804765051509562105569006843658675800929384473607518135991493591040, 1766855489761718230997021389906320254317952738185813431408224989467246592, 1766855489761718230997021389906320254317952738185813431408224990006214656, 1766855911010884906758264087819729180083758591842548100725544064726728704, 1766855911010884906758264133670061308262719770839984869290575323178336256, 1766856016323176575411231808601197816404388303474603481435464861875044352, 454079697333452815563768455993694696259120006240205650868523800417088372736, 454079697445347125461610466957285443777025112491323963477108079534625849344, 454079704494688649419508505842865387762825677550637588943033217095646380032, 454079704600000941088065693463499048780899172974024048602502279090313035776, 454079704606582959317350516806456135280730783801755901551617496213183856640, 454079704606582959317350517723462777844310007381704636922918121339266990080, 454079704632911032234489814398031487746021737973801594274712076997321752576, 454079704632911032234489814455344402906245439447548390235418366070386262016, 454079704634556536791811020441613704621285048361080556149080532273025974272, 454079704634556536791811020498926619781508749834827352109786821346090483712]
-
-
+/-- Seven exponent budgets per row. Each field contains the M² attainable-pair bits.
+The initial row and closure of every transition are checked below. -/
 def table (M r v : Nat) : Nat :=
-  if M = 9 then masks9[(labels9[r]?.getD [])[v]?.getD 0]?.getD 0
-  else masks16[(labels16[r]?.getD [])[v]?.getD 0]?.getD 0
+  let i := Nat.add (Nat.mul r 7) v
+  if Nat.beq M 9 then
+    Nat.land (Nat.shiftRight 0x49ff80093ff00127fe0024ffc0049ff80093ff00127fe0024ffc0049ff80093ef00126fe0024ff4004977800935f00127f2002498c00492a80093c10012406002484400494080093ff00127fe0024ffc0049ff80093ff00127fe0024ffc0049ff80093ff00127f60024bfc0049ef80093eb00124fe0024f74004954800920f00126320024884004902800930100127fe0024ffc0049ff80093ff00127fe0024ffc0049ff80093ff00127fe0024ff40049f7800937f00127f20024bbc0049af80093c100124c60024954004940800920300124220024ffc0049ff80093ff00127fe0024ffc0049ff80093ff00127fe0024ffc0049ef80093fb00125fe0024f740049f5800927f00126320024aa40049078009301001244200248140049ff80093ff00127fe0024ffc0049ff80093ff00127fe0024ffc0049ff800937f00127fa0024fbc0049af80093f900125de00249540049e0800926300124220024a0400490180093ff00127fe0024ffc0049ff80093ff00127fe0024ffc0049ff80093ff00125fe0024f7c0049fd800927f00127ba0024fac004907800931900125520024814004980800922100127fe0024ffc0049ff80093ff00127fe0024ffc0049ff80093ff00127fe0024fbc0049bf80093fd00125de0024d7c0049fc800926300124aa0024f04004901800921100125020024ffc0049ff80093ff00127fe0024ffc0049ff80093ff00127fe0024ffc0049fd80092ff00127be0024fac00493f80093dd0012552002483c00498c8009221001240a0024c040049ff80093ff00127fe0024ff40049f780093ff00127fa0024fbc0049ff80093f900125de0024d7c0049fc80092ef00126be0024f0400493180092550012502002480c004908800937c00107d80004ff80049ae00083e800025fc0024d700041f4000127e001263800206a000081f00093180010150000407800018c00080a8000201c0000c000040100001004000000000000000000010000000000000000000080000000000000000000400000000000000000002000000000000000000010000000000000000000080000000000000000000400 (Nat.mul i 81)) 2417851639229258349412351
+  else
+    Nat.land (Nat.shiftRight 0x1000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000101000000010000010100000001000001010000000100000101000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000001010000111100000101000011110000010100001111000001010000111100000001000001010000000100000101000000010000010100000001000001010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000101000055110000111100005511000001010000115500001111000011550000010100001111000001010000111100000101000011110000010100001111000000010000010100000001000001010000000100000101000000010000010100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000010100005511000011110000f5b100000101000011550000111100001b5f0000010100005511000011110000551100000101000011550000111100001155000001010000111100000101000011110000010100001111000001010000111100000001000001010000000100000101000000010000010100000001000001010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000010100005555000011110000f5f500000101000055550000111100005f5f0000010100005511000011110000f5b100000101000011550000111100001b5f000001010000551100001111000055110000010100001155000011110000115500000101000011110000010100001111000001010000111100000101000011110000000100000101000000010000010100000001000001010000000100000101000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000010000010100005555000011110000ffff0000010100005555000011110000ffff0000010100005555000011110000f5f500000101000055550000111100005f5f0000010100005511000011110000f5b100000101000011550000111100001b5f00000101000055110000111100005511000001010000115500001111000011550000010100001111000001010000111100000101000011110000010100001111000000010000010100000001000001010000000100000101000000010000010100000001000000010000000100000001000000010000000100000001000000010000010100005555000011110000ffff0000010100005555000011110000ffff0000010100005555000011110000ffff0000010100005555000011110000ffff0000010100005555000011110000f5f500000101000055550000111100005f5f0000010100005511000011110000f5b100000101000011550000111100001b5f0000010100005511000011110000551100000101000011550000111100001155000001010000111100000101000011110000010100001111000001010000111100000001000001010000000100000101000000010000010100000001000001010000010100005555000011110000ffff0000010100005555000011110000ffff0000010100005555000011110000ffff0000010100005555000011110000ffff0000010100005551000011110000ffbf0000010100005155000011110000bfff0000010100005551000011110000f5b500000101000051550000111100001f5f0000010100005501000011110000e5b100000101000011450000111100000b5f000001010000540100001111000044110000010100001045000011110000005500000101000010010000010100000011000001010000100100000101000000110000000100005500000011110000edb80000010100001144000011110000abfe0000000100005400000011100000ecb80000010100001044000011100000aafe0000000100005400000011100000e4b000000101000010440000111000002a7e0000000100005000000011000000a4b000000101000010400000011000002a3e0000000100005000000011000000a4b000000101000010400000011000000a1e0000000100004000000010000000a4a000000100000000400000001000000a0e000000010000400000001000000004000000010000000040000000100000000400000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000020000 (Nat.mul i 256)) 115792089237316195423570985008687907853269984665640564039457584007913129639935
 
 def allowed (M r v x y : Nat) : Bool :=
   decide (10 < r ∨ 6 < v) || (table M r v).testBit ((x%M)*M + y%M)
@@ -3963,9 +2404,26 @@ def geomFast (p : Nat) : Nat → Nat
 def mapped (M pow geo i : Nat) : Nat :=
   ((i/M)*pow%M)*M + (i%M)*geo%M
 
+/-- Eight binary decisions suggest a bit in the tables of at most 256 bits. -/
+def lastBit (bits : ℕ) : ℕ :=
+  Nat.rec (motive := fun _ => ℕ → ℕ) (fun lo => lo)
+    (fun j more lo =>
+       let mid := Nat.add lo (Nat.shiftLeft 1 j)
+       more (cond (Nat.beq (Nat.shiftRight bits mid) 0) lo mid)) 8 0
+
+/-- Check one image bit, remove that input bit, and require all input bits
+to have disappeared when the fuel runs out. Even the choice of bit needs no
+correctness assumption. -/
+def scanImage (M pow geo after : ℕ) : ℕ → ℕ → Bool
+  | 0, bits => Nat.beq bits 0
+  | fuel+1, bits =>
+    Nat.beq bits 0 ||
+      (let j := lastBit bits
+       after.testBit (mapped M pow geo j) &&
+         scanImage M pow geo after fuel (bits ^^^ (1 <<< j)))
+
 def imageOK (M pow geo before after : Nat) : Bool :=
-  (List.range (M*M)).all fun i =>
-    !(before.testBit i) || after.testBit (mapped M pow geo i)
+  scanImage M pow geo after (M*M) before
 
 def rowOK (M r v : Nat) : Bool :=
   let after := table M (r+1) v
@@ -3980,84 +2438,64 @@ section
 namespace OMA.WeirdTen.PairTab
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_0 : (List.range 7).all (rowOK 9 0) = true := by decide +kernel
+def row_9_0 : PLift ((List.range 7).all (rowOK 9 0) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_1 : (List.range 7).all (rowOK 9 1) = true := by decide +kernel
+def row_9_1 : PLift ((List.range 7).all (rowOK 9 1) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_2 : (List.range 7).all (rowOK 9 2) = true := by decide +kernel
+def row_9_2 : PLift ((List.range 7).all (rowOK 9 2) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_3 : (List.range 7).all (rowOK 9 3) = true := by decide +kernel
+def row_9_3 : PLift ((List.range 7).all (rowOK 9 3) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_4 : (List.range 7).all (rowOK 9 4) = true := by decide +kernel
+def row_9_4 : PLift ((List.range 7).all (rowOK 9 4) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_5 : (List.range 7).all (rowOK 9 5) = true := by decide +kernel
+def row_9_5 : PLift ((List.range 7).all (rowOK 9 5) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_6 : (List.range 7).all (rowOK 9 6) = true := by decide +kernel
+def row_9_6 : PLift ((List.range 7).all (rowOK 9 6) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_7 : (List.range 7).all (rowOK 9 7) = true := by decide +kernel
+def row_9_7 : PLift ((List.range 7).all (rowOK 9 7) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_8 : (List.range 7).all (rowOK 9 8) = true := by decide +kernel
+def row_9_8 : PLift ((List.range 7).all (rowOK 9 8) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_9_9 : (List.range 7).all (rowOK 9 9) = true := by decide +kernel
+def row_9_9 : PLift ((List.range 7).all (rowOK 9 9) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_0 : (List.range 7).all (rowOK 16 0) = true := by decide +kernel
+def row_16_0 : PLift ((List.range 7).all (rowOK 16 0) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_1 : (List.range 7).all (rowOK 16 1) = true := by decide +kernel
+def row_16_1 : PLift ((List.range 7).all (rowOK 16 1) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_2 : (List.range 7).all (rowOK 16 2) = true := by decide +kernel
+def row_16_2 : PLift ((List.range 7).all (rowOK 16 2) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_3 : (List.range 7).all (rowOK 16 3) = true := by decide +kernel
+def row_16_3 : PLift ((List.range 7).all (rowOK 16 3) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_4 : (List.range 7).all (rowOK 16 4) = true := by decide +kernel
+def row_16_4 : PLift ((List.range 7).all (rowOK 16 4) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_5 : (List.range 7).all (rowOK 16 5) = true := by decide +kernel
+def row_16_5 : PLift ((List.range 7).all (rowOK 16 5) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_6 : (List.range 7).all (rowOK 16 6) = true := by decide +kernel
+def row_16_6 : PLift ((List.range 7).all (rowOK 16 6) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_7 : (List.range 7).all (rowOK 16 7) = true := by decide +kernel
+def row_16_7 : PLift ((List.range 7).all (rowOK 16 7) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_8 : (List.range 7).all (rowOK 16 8) = true := by decide +kernel
+def row_16_8 : PLift ((List.range 7).all (rowOK 16 8) = true) := ⟨by decide +kernel⟩
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 0 in
-theorem row_16_9 : (List.range 7).all (rowOK 16 9) = true := by decide +kernel
+def row_16_9 : PLift ((List.range 7).all (rowOK 16 9) = true) := ⟨by decide +kernel⟩
 
 end OMA.WeirdTen.PairTab
 end
@@ -4075,8 +2513,25 @@ theorem geomFast_eq (p e : ℕ) : geomFast p e = geom p e := by
     unfold geom
     rw [geom_sum_succ,Nat.mul_comm p]
 
+private theorem scanImage_sound {M pow geo after fuel bits i : ℕ}
+    (ok : scanImage M pow geo after fuel bits = true) (hit : bits.testBit i = true) :
+    after.testBit (mapped M pow geo i) = true := by
+  induction fuel generalizing bits with
+  | zero =>
+    rw [scanImage, Nat.beq_eq] at ok
+    simp [ok] at hit
+  | succ fuel ih =>
+    rw [scanImage, Bool.or_eq_true, Nat.beq_eq] at ok
+    rcases ok with rfl | step
+    · simp at hit
+    obtain ⟨first,rest⟩ := Bool.and_eq_true_iff.mp step
+    by_cases same : lastBit bits = i
+    · exact same ▸ first
+    · apply ih rest
+      simp [Nat.testBit_xor, Nat.shiftLeft_eq, same, hit]
+
 theorem rowOK_step {M r v a j x y : ℕ} (hM : 0<M) (h : rowOK M r v = true) (ha : a<M)
-    (unit : a.Coprime M) (hj : j≤v) (hx : x<M) (hy : y<M)
+    (unit : a.Coprime M) (hj : j≤v) (hy : y<M)
     (inside : (table M r (v-j)).testBit (x*M+y)=true) :
     (table M (r+1) v).testBit (((x*(a^(j+1)%M))%M)*M + y*(geom a (j+1)%M)%M)=true := by
   unfold rowOK at h
@@ -4085,18 +2540,11 @@ theorem rowOK_step {M r v a j x y : ℕ} (hM : 0<M) (h : rowOK M r v = true) (ha
   have gcd : a.gcd M=1 := unit
   simp only [gcd,beq_self_eq_true,Bool.not_true,Bool.false_or] at h1
   have h2 := List.all_eq_true.mp h1 j (List.mem_range.mpr (by omega))
-  have bound : x*M+y < M*M := by
-    calc
-      x*M+y < x*M+M := by omega
-      _ = (x+1)*M := by ring
-      _ ≤ M*M := Nat.mul_le_mul_right M (by omega)
-  unfold imageOK at h2
-  have h3 : _ := List.all_eq_true.mp h2 _ (List.mem_range.mpr bound)
-  change (!(table M r (v-j)).testBit (x*M+y) || (table M (r+1) v).testBit (mapped M _ _ (x*M+y))) = true at h3
+  have h3 := scanImage_sound h2 inside
   have div : (x*M+y)/M=x := by
     rw [Nat.mul_comm x M,Nat.mul_add_div hM,Nat.div_eq_of_lt hy,Nat.add_zero]
   have mod' : (x*M+y)%M=y := by simp [Nat.add_mod,Nat.mod_eq_of_lt hy]
-  simpa only [inside,Bool.not_true,Bool.false_or,mapped,div,mod',geomFast_eq] using h3
+  simpa only [mapped,div,mod',geomFast_eq] using h3
 
 end OMA.WeirdTen.PairTab
 end
@@ -4104,53 +2552,33 @@ end
 section
 namespace OMA.WeirdTen.PairTab
 
-
-
-
-
-
-
-
-
-
-
 private theorem rows_9 (r v : ℕ) (hr : r<10) (hv : v≤6) : rowOK 9 r v = true := by
   have mem : v ∈ List.range 7 := List.mem_range.mpr (by omega)
   interval_cases r
-  · exact List.all_eq_true.mp row_9_0 v mem
-  · exact List.all_eq_true.mp row_9_1 v mem
-  · exact List.all_eq_true.mp row_9_2 v mem
-  · exact List.all_eq_true.mp row_9_3 v mem
-  · exact List.all_eq_true.mp row_9_4 v mem
-  · exact List.all_eq_true.mp row_9_5 v mem
-  · exact List.all_eq_true.mp row_9_6 v mem
-  · exact List.all_eq_true.mp row_9_7 v mem
-  · exact List.all_eq_true.mp row_9_8 v mem
-  · exact List.all_eq_true.mp row_9_9 v mem
-
-
-
-
-
-
-
-
-
-
+  · exact List.all_eq_true.mp row_9_0.down v mem
+  · exact List.all_eq_true.mp row_9_1.down v mem
+  · exact List.all_eq_true.mp row_9_2.down v mem
+  · exact List.all_eq_true.mp row_9_3.down v mem
+  · exact List.all_eq_true.mp row_9_4.down v mem
+  · exact List.all_eq_true.mp row_9_5.down v mem
+  · exact List.all_eq_true.mp row_9_6.down v mem
+  · exact List.all_eq_true.mp row_9_7.down v mem
+  · exact List.all_eq_true.mp row_9_8.down v mem
+  · exact List.all_eq_true.mp row_9_9.down v mem
 
 private theorem rows_16 (r v : ℕ) (hr : r<10) (hv : v≤6) : rowOK 16 r v = true := by
   have mem : v ∈ List.range 7 := List.mem_range.mpr (by omega)
   interval_cases r
-  · exact List.all_eq_true.mp row_16_0 v mem
-  · exact List.all_eq_true.mp row_16_1 v mem
-  · exact List.all_eq_true.mp row_16_2 v mem
-  · exact List.all_eq_true.mp row_16_3 v mem
-  · exact List.all_eq_true.mp row_16_4 v mem
-  · exact List.all_eq_true.mp row_16_5 v mem
-  · exact List.all_eq_true.mp row_16_6 v mem
-  · exact List.all_eq_true.mp row_16_7 v mem
-  · exact List.all_eq_true.mp row_16_8 v mem
-  · exact List.all_eq_true.mp row_16_9 v mem
+  · exact List.all_eq_true.mp row_16_0.down v mem
+  · exact List.all_eq_true.mp row_16_1.down v mem
+  · exact List.all_eq_true.mp row_16_2.down v mem
+  · exact List.all_eq_true.mp row_16_3.down v mem
+  · exact List.all_eq_true.mp row_16_4.down v mem
+  · exact List.all_eq_true.mp row_16_5.down v mem
+  · exact List.all_eq_true.mp row_16_6.down v mem
+  · exact List.all_eq_true.mp row_16_7.down v mem
+  · exact List.all_eq_true.mp row_16_8.down v mem
+  · exact List.all_eq_true.mp row_16_9.down v mem
 
 theorem rows_checked {M r v : ℕ} (hm : M=9 ∨ M=16) (hr : r<10) (hv : v≤6) : rowOK M r v=true := by
   rcases hm with rfl | rfl
@@ -4215,7 +2643,7 @@ private theorem tail_test {M : ℕ} (hm : M=9 ∨ M=16) (fs : List (ℕ×ℕ)) (
     have rlt : fs.length<10 := by simp only [List.length_cons] at rows; omega
     have hsub := ih (v-j) (fun a ha => hf a (.tail _ ha)) (by omega) rlt.le (by omega)
     have x := rowOK_step mp (rows_checked hm rlt budget) (Nat.mod_lt p mp)
-      (OMA.WeirdPair.coprime_mod prime large mp) jv (Nat.mod_lt (factValue fs) mp)
+      (OMA.WeirdPair.coprime_mod prime large mp) jv
       (Nat.mod_lt (factSigma fs) mp) hsub
     have power : (p%M)^(j+1)%M=p^e%M := by
       rw [←eq]
@@ -4259,6 +2687,435 @@ end OMA.WeirdTen.Window
 end
 
 section
+open OMA.WeirdSeven OMA.WeirdTen
+namespace OMA.WeirdSmallFactor
+
+/-- If q divides the residual product exactly once, one factor of its divisor sum is 1+q. -/
+theorem single_dvd (q : ℕ) (prime : q.Prime) (tail : List (ℕ × ℕ))
+    (h : ∀ a ∈ tail, a.1.Prime ∧ 0 < a.2) (dvd : q ∣ factValue tail)
+    (once : ¬q^2 ∣ factValue tail) : q+1 ∣ factSigma tail := by
+  induction tail with
+  | nil => simp [factValue] at dvd; exact (prime.one_lt.not_ge dvd.le).elim
+  | cons a tail ih =>
+    obtain ⟨p,e⟩ := a
+    obtain ⟨pp, ep⟩ := h _ (.head _)
+    change 0<e at ep
+    change q ∣ p^e*factValue tail at dvd
+    change q+1 ∣ geom p e * factSigma tail
+    rcases prime.dvd_mul.mp dvd with hd|hd
+    · have eq : q=p := (Nat.prime_dvd_prime_iff_eq prime pp).mp (prime.dvd_of_dvd_pow hd)
+      subst p
+      have he : e=1 := by
+        by_contra ne
+        have h2 : 2≤e := by omega
+        exact once ((pow_dvd_pow q h2).trans (dvd_mul_right _ _))
+      subst e
+      have hg : geom q 1 = q+1 := by simp [geom, Finset.sum_range_succ, Nat.add_comm]
+      rw [hg]; exact dvd_mul_right _ _
+    · exact dvd_mul_of_dvd_right (ih (fun a ha => h a (.tail _ ha)) hd
+        (fun bad => once (dvd_mul_of_dvd_right bad _))) _
+
+end OMA.WeirdSmallFactor
+end
+
+section
+open OMA.WeirdSeven OMA.WeirdTen
+namespace OMA.WeirdWheel
+
+/- A wheel contains only primes known to be smaller than any prime in the residual product. -/
+def cutoff (p : ℕ) : ℕ :=
+  if 79 < p then 79 else if 53 < p then 53 else if 37 < p then 37 else if 23 < p then 23 else if 13 < p then 13 else if 7 < p then 7 else if 3 < p then 3 else 0
+
+def modulus (p : ℕ) : ℕ :=
+  if 79 < p then 3217644767340672907899084554130 else if 53 < p then 32589158477190044730 else if 37 < p then 7420738134810 else if 23 < p then 223092870 else if 13 < p then 30030 else if 7 < p then 210 else if 3 < p then 6 else 1
+
+private theorem modulus_spec (p : ℕ) : modulus p = primorial (cutoff p) := by
+  unfold modulus cutoff
+  repeat' split
+  all_goals decide +kernel
+
+private theorem coprime (p : ℕ) (tail : List (ℕ × ℕ))
+    (h : ∀ a ∈ tail, a.1.Prime ∧ p ≤ a.1 ∧ 0 < a.2) :
+    (factValue tail).Coprime (modulus p) := by
+  induction tail with
+  | nil => simp [factValue]
+  | cons a t ih =>
+    obtain ⟨hp,hp',he⟩ := h a (.head _)
+    have hb : cutoff p < a.1 := by
+      unfold cutoff
+      repeat' split
+      all_goals first | omega | exact hp.pos
+    have hn : ¬a.1 ∣ modulus p := by
+      rw [modulus_spec, hp.dvd_primorial_iff]; omega
+    rcases a with ⟨q,e⟩
+    exact (Nat.coprime_mul_iff_left).mpr ⟨(hp.coprime_iff_not_dvd.mpr hn).pow_left e,
+      ih (fun z hz => h z (.tail _ hz))⟩
+
+def screened (p r extra t s : ℕ) : Bool :=
+  decide (t.gcd (modulus p) = 1) && OMA.WeirdTen.Window.pairTests p r extra t s
+
+theorem screened_sound : Combo.Sound screened := by
+  intro p extra tail hpos hsum
+  simp only [screened, Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨coprime p tail hpos,
+    OMA.WeirdTen.Window.pairTests_sound p extra tail hpos hsum⟩
+
+end OMA.WeirdWheel
+end
+
+section
+open OMA.WeirdSeven OMA.WeirdTen
+namespace OMA.WeirdSmallFactor
+
+/-- Every integer from two through n+1 has a nontrivial gcd with W. -/
+def covers (W : ℕ) : ℕ → Bool :=
+  Nat.rec true (fun n ok => ok && !(Nat.beq (Nat.gcd (n+2) W) 1))
+
+private theorem covers_spec (W n : ℕ) (h : covers W n = true) {q : ℕ}
+    (low : 2 ≤ q) (high : q ≤ n+1) : ¬q.Coprime W := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    change (_ && _) = true at h
+    obtain ⟨prev, last⟩ := Bool.and_eq_true_iff.mp h
+    rcases Nat.eq_or_lt_of_le high with eq | lt
+    · subst q
+      change ¬ Nat.gcd (n+2) W = 1
+      intro one
+      rw [one, Nat.beq_refl] at last
+      contradiction
+    · exact ih prev (by omega)
+
+private theorem bound_of_cover (K W : ℕ) (covers : ∀ q : ℕ, 2 ≤ q → q ≤ K → ¬q.Coprime W)
+    (tail : List (ℕ × ℕ)) (h : ∀ a ∈ tail, a.1.Prime ∧ 0<a.2)
+    (hg : (factValue tail).Coprime W) : (K+1)^tail.length ≤ factValue tail := by
+  induction tail with
+  | nil => simp [factValue]
+  | cons a tail ih =>
+    obtain ⟨q,e⟩ := a
+    obtain ⟨pq, he⟩ := h _ (.head _)
+    obtain ⟨hq, ht⟩ := (Nat.coprime_mul_iff_left).mp hg
+    have gt : K<q := by
+      by_contra! bad
+      exact covers q pq.two_le bad (hq.of_dvd_left (dvd_pow_self q he.ne'))
+    rw [List.length_cons, pow_succ', factValue]
+    exact Nat.mul_le_mul ((Nat.succ_le_iff.mpr gt).trans (Nat.le_pow he))
+      (ih (fun a ha => h a (.tail _ ha)) ht)
+
+private theorem pos_product (xs : List (ℕ × ℕ))
+    (shape : ∀ a ∈ xs, a.1.Prime ∧ 0 < a.2) : 0 < factValue xs := by
+  induction xs with
+  | nil => simp [factValue]
+  | cons a xs ih =>
+    obtain ⟨p,e⟩ := a
+    exact Nat.mul_pos (pow_pos (shape (p,e) (.head _)).1.pos _)
+      (ih (fun a ha => shape a (.tail _ ha)))
+
+/-- A prime factor of a residual product cannot be below its prime floor. -/
+private theorem prime_ge {floor q : ℕ} (hq : q.Prime) (xs : List (ℕ × ℕ))
+    (shape : ∀ a ∈ xs, a.1.Prime ∧ floor ≤ a.1 ∧ 0 < a.2)
+    (hd : q ∣ factValue xs) : floor ≤ q := by
+  induction xs with
+  | nil =>
+    rw [factValue] at hd
+    exact (hq.ne_one (Nat.dvd_one.mp hd)).elim
+  | cons a xs ih =>
+    obtain ⟨p,e⟩ := a
+    change q ∣ p^e * factValue xs at hd
+    rcases hq.dvd_mul.mp hd with h | h
+    · obtain ⟨hp,hlo,_⟩ := shape (p,e) (.head _)
+      have eq : q=p := (Nat.prime_dvd_prime_iff_eq hq hp).mp (hq.dvd_of_dvd_pow h)
+      exact eq.symm ▸ (show floor ≤ p from hlo)
+    · exact ih (fun a ha => shape a (.tail _ ha)) h
+
+/-- In the small-gcd case a genuine residual product forces the gcd itself to be prime.
+The fallback takes the least prime factor when this size argument does not apply. -/
+def check (floor bound prim : ℕ) (r t sig : ℕ) : Bool :=
+  let g := Nat.gcd t prim
+  if g = 1 then Nat.ble (Nat.pow (bound+1) r) t
+  else
+    let q := if Nat.ble (Nat.mul floor floor) g then g.minFac else g
+    Nat.ble floor q &&
+      (Nat.beq (Nat.mod t (Nat.mul q q)) 0 || Nat.beq (Nat.mod sig (q+1)) 0)
+
+theorem check_sound {b W : ℕ} (wheel : ∀ q : ℕ, 2 ≤ q → q ≤ b → ¬q.Coprime W) (floor extra : ℕ)
+    (tail : List (ℕ × ℕ)) (h : ∀ a ∈ tail, a.1.Prime ∧ floor ≤ a.1 ∧ 0 < a.2)
+    (_ : (tail.map (fun a => a.2-1)).sum ≤ extra) :
+    check floor b W tail.length (factValue tail) (factSigma tail) = true := by
+  have shape (a) (ha : a ∈ tail) := And.intro (h a ha).1 (h a ha).2.2
+  simp only [check]
+  split
+  · rename_i eq
+    rw [Nat.ble_eq]
+    exact bound_of_cover b W wheel tail shape eq
+  · rename_i ne
+    let g := (factValue tail).gcd W
+    have prime := Nat.minFac_prime (show g≠1 from ne)
+    have dv := (Nat.minFac_dvd g).trans (Nat.gcd_dvd_left _ _)
+    have lower := prime_ge prime tail h dv
+    have chosen : (if Nat.ble (Nat.mul floor floor) g then g.minFac else g) = g.minFac := by
+      split
+      · rfl
+      · next hsmall =>
+        have below : g < floor*floor := Nat.lt_of_not_ge fun hge =>
+          hsmall (Nat.ble_eq_true_of_le hge)
+        have gpos : 0 < g := Nat.gcd_pos_of_pos_left _ (pos_product tail shape)
+        have isprime : g.Prime := by
+          by_contra hnp
+          have small := Nat.minFac_sq_le_self gpos hnp
+          rw [pow_two] at small
+          exact below.not_ge ((Nat.mul_le_mul lower lower).trans small)
+        exact isprime.minFac_eq.symm
+    rw [chosen]
+    refine Bool.and_eq_true_iff.mpr ⟨Nat.ble_eq_true_of_le lower, ?_⟩
+    by_cases sq : g.minFac^2 ∣ factValue tail
+    · apply Bool.or_eq_true_iff.mpr; left
+      apply (show ∀ x : ℕ, x = 0 → Nat.beq x 0 = true from fun x hx => hx ▸ Nat.beq_refl 0)
+      exact Nat.mod_eq_zero_of_dvd (by simpa [pow_two] using sq)
+    · apply Bool.or_eq_true_iff.mpr; right
+      apply (show ∀ x : ℕ, x = 0 → Nat.beq x 0 = true from fun x hx => hx ▸ Nat.beq_refl 0)
+      exact Nat.mod_eq_zero_of_dvd (single_dvd g.minFac prime tail shape dv sq)
+
+/-- Packed product of all primes through 4093. -/
+def product4093 : ℕ := 0x4fe43c99ab1d4b82fb62181608cdf254da35e2509ca1ed2c61a2bc632b4ab01e7665bdc31494e92728925dd7211e8f94b33cf972e2da39b982cb3198b48b74f444d48c40a4286b87bea0b342dd5b00cfd3fe713196fe1a8ef91bfdb256567e83d0f5e4ef8f6f9ff93a21acff3cb617353bc083f1ab635e8507d26ee4308e43ea5d24dde0b1c0b54c1ae384925f2bc1b4283dd5a1d6818e43ed2055fb92d7615f7aeeeb20453336aede273f9dbc43147355bed9561b3167d47f61365a5992721e1c3cd5e6b1b79446b05bc870771d736d4107df5b51059b9a3bff8319130832b54f6820037de9ea7b9cf653b6d1c0d9a37e82d299f2b2116364710c914889f6c5c434731116567cef6d762085c1ce7e7f208db9f843b93d4478594a76af1793d223c27d0702cd452d627568648bad61b1ef7ec587d8ee97c3ad83eef04dd264c0ea1dad1adea22ae802a68734da7e4a1312de6e133630b46620919769a561060cc0caedfd396a9ade2550c1603d29840d68d64c2926fe0d7d245f1819f8ec09ed98e718eb0c68415bd6dbcceb2ae3a354611db9601f72512100a679c9baadc7e2ef50684dae00f67df611174a37f0e0d4ab9828a78c8e5d7a07fd94fd92813231964f0475240b9a774bf08d679d0ff0f27ba0923366a8e3d56f04134f2f87b6acb0e79f4806136de2f7443a0a3d2f3a4716ec861f62dcfc63f58a181987d26ec1c05015a9223b822688cd18e8934197b55f94bd3fbbf956d93c74cb54193fa4235492be0371bac7c60c03b2d3ab16fac739a8b664739ac4334684779568f7ba8358664e5012ef9447d20db63182edebe75ec48aa62444146a198b25836d74d954225debb8bde3fd1fc702db92d856c497cf39a316cdb72d61f205a8eeffbbf4e1c08e4fdc500a6931ff93603bdb5302749b6faa6674a337c963c027a1af07146ea2a7db8fb555d5fc9a6c63def4697757c11e623c79733d1a9e1ed585af2fe3667580230c2bfdb9bb81938dbf0a7cbf93ef619c08baa76
+
+set_option maxRecDepth 12000 in
+private theorem product4093_checks : covers product4093 4092 = true := by decide +kernel
+
+private theorem product4093_spec : ∀ q : ℕ, 2 ≤ q → q ≤ 4093 → ¬q.Coprime product4093 :=
+  fun _ lo hi => covers_spec product4093 _ product4093_checks lo hi
+
+def screened4093 (p r e t s : ℕ) : Bool :=
+  OMA.WeirdWheel.screened p r e t s && check p 4093 product4093 r t s
+
+theorem screened4093_sound : Combo.Sound screened4093 := by
+  intro p e tail h he
+  exact Bool.and_eq_true_iff.mpr ⟨OMA.WeirdWheel.screened_sound p e tail h he,
+    check_sound product4093_spec p e tail h he⟩
+
+end OMA.WeirdSmallFactor
+end
+
+section
+open Finset ArithmeticFunction
+
+namespace OMA.WeirdTen
+
+private def initialOddPrimes (k : ℕ) : Finset ℕ :=
+  (range (k+1)).filter fun p => p.Prime ∧ p % 2 = 1
+
+private theorem primorial_floor {k : ℕ} (hk : 0 < k) (t : Finset ℕ)
+    (h : ∀ p ∈ t, p.Prime ∧ p % 2 = 1)
+    (hc : (initialOddPrimes k).card ≤ t.card) :
+    (initialOddPrimes k).prod id ≤ t.prod id := by
+  let s := initialOddPrimes k
+  have small : ∀ p ∈ s \ t, p ≤ k := by
+    intro p hp
+    exact Nat.le_of_lt_succ (mem_range.mp (mem_filter.mp (mem_sdiff.mp hp).1).1)
+  have large : ∀ p ∈ t \ s, k ≤ p := by
+    intro p hp
+    obtain ⟨pt, ps⟩ := mem_sdiff.mp hp
+    by_contra! short
+    exact ps (mem_filter.mpr ⟨mem_range.mpr (by omega),h p pt⟩)
+  have sizes : (s \ t).card ≤ (t \ s).card := by
+    have h1 := card_sdiff_add_card_inter s t
+    have h2 := card_sdiff_add_card_inter t s
+    rw [inter_comm t s] at h2
+    change s.card ≤ t.card at hc
+    omega
+  have hdiff := ((s \ t).prod_le_pow_card id k small).trans
+    ((Nat.pow_le_pow_right hk sizes).trans ((t \ s).pow_card_le_prod id k large))
+  change s.prod id ≤ t.prod id
+  rw [← prod_inter_mul_prod_sdiff s t id, ← prod_inter_mul_prod_sdiff t s id,
+    inter_comm t s]
+  exact Nat.mul_le_mul_left _ hdiff
+
+theorem two_single_factors {n : ℕ} (hn : n < 10^21) (ho : Odd n)
+    (hc : n.primeFactors.card = 10)
+    (primitive : ∀ d ∈ n.properDivisors, d.Deficient) :
+    2 ≤ (n.primeFactors.filter fun p => n.factorization p = 1).card := by
+  let t := n.primeFactors.filter fun p => n.factorization p ≠ 1
+  have fact (p : ℕ) (hp : p ∈ n.primeFactors) : 0 < n.factorization p :=
+    (Nat.prime_of_mem_primeFactors hp).factorization_pos_of_dvd ho.pos.ne'
+      (Nat.dvd_of_mem_primeFactors hp)
+  have elig (p : ℕ) (hp : p ∈ n.primeFactors) : p.Prime ∧ p % 2 = 1 :=
+    ⟨Nat.prime_of_mem_primeFactors hp,Nat.odd_iff.mp (ho.of_dvd_nat (Nat.dvd_of_mem_primeFactors hp))⟩
+  by_contra! hfew
+  have htc : 9 ≤ t.card := by
+    have hpart := card_filter_add_card_filter_not (s := n.primeFactors)
+      (fun p => n.factorization p = 1)
+    have hpart' : (n.primeFactors.filter fun p => n.factorization p = 1).card + t.card =
+        n.primeFactors.card := by simpa [t, ne_eq] using hpart
+    omega
+  have hpows : n.primeFactors.prod id * t.prod id ≤ n := by
+    apply le_trans _ (Nat.prod_primeFactors_pow_factorization ho.pos.ne').ge
+    change _ * (n.primeFactors.filter fun p => n.factorization p ≠ 1).prod id ≤ _
+    rw [prod_filter, ← prod_mul_distrib]
+    apply prod_le_prod'
+    intro p hp
+    have hpos := (elig p hp).1.pos
+    have he := fact p hp
+    change p * (if n.factorization p ≠ 1 then p else 1) ≤ p ^ n.factorization p
+    split_ifs with h
+    · rw [← pow_two]
+      exact Nat.pow_le_pow_right hpos (by omega)
+    · simp_all
+
+  have hmem (q : ℕ) (hq : q.Prime ∧ q % 2 = 1) (hle : q ≤ 13) : q ∈ n.primeFactors := by
+    by_contra hmiss
+    have hmt : q ∉ t := fun h => hmiss (mem_filter.mp h).1
+    have ext (F : Finset ℕ) (hF : ∀ p ∈ F, p.Prime ∧ p % 2 = 1) :
+        ∀ p ∈ insert q F, p.Prime ∧ p % 2 = 1 := by
+      intro p hp
+      rcases mem_insert.mp hp with rfl | hp
+      · exact hq
+      · exact hF p hp
+    have h10 := primorial_floor (k := 31) (by decide) (insert q t)
+      (ext t (fun p hp => elig p (mem_filter.mp hp).1))
+      (by rw [card_insert_of_notMem hmt, show (initialOddPrimes 31).card = 10 by decide]; omega)
+    have h11 := primorial_floor (k := 37) (by decide) (insert q n.primeFactors)
+      (ext n.primeFactors elig) (by rw [card_insert_of_notMem hmiss, hc]; decide)
+    rw [prod_insert hmt] at h10
+    rw [prod_insert hmiss] at h11
+    have joint := Nat.mul_le_mul h11 h10
+    change _ ≤ q * n.primeFactors.prod id * (q * t.prod id) at joint
+    rw [show q * n.primeFactors.prod id * (q * t.prod id) =
+      q*q*(n.primeFactors.prod id*t.prod id) by ring] at joint
+    have bound := joint.trans (Nat.mul_le_mul (Nat.mul_le_mul hle hle) hpows)
+    have cap : 13*13*10^21 ≤ (initialOddPrimes 37).prod id * (initialOddPrimes 31).prod id := by decide +kernel
+    omega
+  have hd (q : ℕ) (hq : q.Prime ∧ q % 2 = 1) (hle : q ≤ 13) : q ∣ n :=
+    Nat.dvd_of_mem_primeFactors (hmem q hq hle)
+  have d15 : 3*5 ∣ n := (by decide : Nat.Coprime 3 5).mul_dvd_of_dvd_of_dvd (hd 3 (by decide) (by decide)) (hd 5 (by decide) (by decide))
+  have d105 : 15*7 ∣ n := (by decide : Nat.Coprime 15 7).mul_dvd_of_dvd_of_dvd d15 (hd 7 (by decide) (by decide))
+  have d1155 : 105*11 ∣ n := (by decide : Nat.Coprime 105 11).mul_dvd_of_dvd_of_dvd d105 (hd 11 (by decide) (by decide))
+  have d15015 : 1155*13 ∣ n := (by decide : Nat.Coprime 1155 13).mul_dvd_of_dvd_of_dvd d1155 (hd 13 (by decide) (by decide))
+  have h11 := primorial_floor (k := 31) (by decide) n.primeFactors elig (by rw [hc]; decide)
+  have prodpos : 0 < t.prod id := Finset.prod_pos (fun p hp => (elig p (mem_filter.mp hp).1).1.pos)
+  have hn' := (Nat.le_mul_of_pos_right (n.primeFactors.prod id) prodpos).trans hpows
+  have floor : 15015 < (initialOddPrimes 31).prod id := by decide +kernel
+  have hdef := primitive 15015 (Nat.mem_properDivisors.mpr ⟨d15015,floor.trans_le (h11.trans hn')⟩)
+  exact (by decide +kernel : ¬ Nat.Deficient 15015) hdef
+
+theorem four_dvd_sigma_of_ten {n : ℕ} (hn : n < 10^21) (ho : Odd n)
+    (hc : n.primeFactors.card = 10)
+    (primitive : ∀ d ∈ n.properDivisors, d.Deficient) : 4 ∣ sigma 1 n := by
+  let s := n.primeFactors.filter fun p => n.factorization p = 1
+  have h8 : 4 ∣ 2^s.card := Nat.pow_dvd_pow 2 (two_single_factors hn ho hc primitive)
+  rw [sigma_eq_prod_primeFactors_sum_range_factorization_pow_mul ho.pos.ne']
+  apply h8.trans
+  change 2 ^ (n.primeFactors.filter fun p => n.factorization p = 1).card ∣ _
+  rw [← prod_const (s := n.primeFactors.filter fun p => n.factorization p = 1) 2, prod_filter]
+  apply prod_dvd_prod_of_dvd
+  intro p hp
+  split_ifs with he
+  · rw [he]
+    have h := Nat.odd_iff.mp (ho.of_dvd_nat (Nat.dvd_of_mem_primeFactors hp))
+    simp [Finset.sum_range_succ]
+    omega
+  · exact one_dvd _
+
+/-- For an abundant odd integer in this range the excess of the proper divisor sum is 2 mod 4. -/
+theorem excess_mod_four_of_ten {n : ℕ} (hn : n < 10^21) (ho : Odd n)
+    (hc : n.primeFactors.card = 10)
+    (primitive : ∀ d ∈ n.properDivisors, d.Deficient) (ha : n.Abundant) :
+    (n.properDivisors.sum id - n) % 4 = 2 := by
+  obtain ⟨s, hs⟩ := four_dvd_sigma_of_ten hn ho hc primitive
+  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self] at hs
+  change n.properDivisors.sum id + n = 4 * s at hs
+  change n < n.properDivisors.sum id at ha
+  have hodd := Nat.odd_iff.mp ho
+  omega
+
+end OMA.WeirdTen
+end
+
+section
+/- Join the central divisor cover and the exact finite low-excess computation. -/
+
+open ArithmeticFunction OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve OMA.WeirdEleven
+
+namespace OMA.WeirdTen
+
+theorem tenFactorization {n : ℕ} (ho : Odd n) (ab : n.Abundant)
+    (prim : ∀ d ∈ n.properDivisors, d.Deficient) (h3 : 3 ∣ n) (hc : n.primeFactors.card=10) :
+    ∃ e tail, sortedFactors n = (3,e)::tail ∧ tail.length=9 ∧ Actual n ((3,e)::tail) := by
+  have f := sortedFactors_actual ho ab prim
+  have hl := f.card.trans hc
+  obtain ⟨⟨p,e⟩,tail,ht,hlen⟩ := List.length_eq_succ_iff.mp hl
+  have eqf := ht.symm
+  rw [eqf] at f
+  have mem3 : (3,n.factorization 3) ∈ sortedFactors n := by
+    apply List.mem_map.mpr
+    exact ⟨3, by simpa using Nat.mem_primeFactors.mpr ⟨by decide, h3, ab.pos.ne'⟩, rfl⟩
+  have hp := f.factors (p,e) (.head _)
+  have hp2 := hp.1.two_le
+  have hpo : Odd p := hp.2.1
+  have head3 : p=3 := by
+    rw [eqf] at mem3
+    rcases List.mem_cons.mp mem3 with h | h
+    · exact (congrArg Prod.fst h).symm
+    · have lt := (List.pairwise_cons.mp f.sorted).1 _ h
+      change p<3 at lt
+      have opp := hpo.not_two_dvd_nat
+      omega
+  subst p
+  exact ⟨e,tail,eqf,hlen,f⟩
+
+theorem geom_three (e : ℕ) : geom 3 e = (3^(e+1)-1)/2 := by
+  have h : 2 * geom 3 e + 1 = 3^(e+1) := by
+    induction e with
+    | zero => simp [geom]
+    | succ e ih =>
+      rw [geom, Finset.sum_range_succ]
+      change 2 * (geom 3 e + 3^(e+1)) + 1 = _
+      rw [pow_succ (n:=e+1)]
+      omega
+  omega
+
+private theorem exponent_le {n e : ℕ} {tail : List (ℕ×ℕ)}
+    (f : Actual n ((3,e)::tail)) (cap : n<10^21)
+    (len : tail.length=9) (lb : ∀ a∈tail, 4 ≤ a.1) : e≤21 := by
+  have ht := Actual.minRest_le (pre:=[(3,e)]) (tail:=tail) f Replay.wideAtlas (by decide) lb
+  rw [len] at ht
+  have floor : 33426748355 ≤ factValue tail := by
+    exact (show (minRest12 20000 9 Replay.wide).1 = 33426748355 by decide +kernel) ▸ ht
+  have hv : 3^e * factValue tail = n := f.value
+  by_contra! many
+  have p : 3^22 ≤ 3^e := Nat.pow_le_pow_right (by decide) many
+  have bound := Nat.mul_le_mul p floor
+  rw [hv] at bound
+  omega
+
+/-- For a known high-excess proof, it suffices to handle the twenty-one possible
+exponents of the smallest prime and the nine larger prime powers. -/
+theorem proof_of_excess_cases (cutoff : ℕ)
+    (high : ∀ n < 10^21, Odd n → n.Abundant →
+      (∀ d ∈ n.properDivisors, d.Deficient) → 3 ∣ n → n.primeFactors.card=10 →
+      cutoff ≤ n.properDivisors.sum id - n → n.Pseudoperfect)
+    (low : ∀ {n E e : ℕ} {tail : List (ℕ×ℕ)},
+      Actual n ((3,e)::tail) → tail.length=9 → (∀ a∈tail, 4 ≤ a.1) →
+      0 < e → e ≤ 21 → n < 10^21 → E < cutoff → E%4=2 → 0<E →
+      sigma 1 n = 2*n+E → n.Pseudoperfect) :
+    OMA.R_Erdos470_erdos_470_variants_odd_weird_10_pow_21_R1_H1_R2_H4_R1.H1 := by
+  intro n cap ho ab prim div card
+  let E := n.properDivisors.sum id - n
+  by_cases large : cutoff ≤ E
+  · exact high n cap ho ab prim div card large
+  obtain ⟨e,tail,_,len,f⟩ := tenFactorization ho ab prim div card
+  have he := (f.factors (3,e) (by simp)).2.2
+  have floor : ∀ a∈tail, 4 ≤ a.1 := fun a ha => (List.pairwise_cons.mp f.sorted).1 a ha
+  have pos : n<n.properDivisors.sum id := ab
+  apply low (E:=E) f len floor he (exponent_le f cap len floor) cap (by omega)
+      (excess_mod_four_of_ten cap ho card prim ab) (by dsimp [E]; omega)
+  rw [sigma_one_apply, Nat.sum_divisors_eq_sum_properDivisors_add_self]
+  change n.properDivisors.sum id+n = 2*n+(n.properDivisors.sum id-n)
+  omega
+
+end OMA.WeirdTen
+end
+
+section
 namespace OMA.WeirdEleven.Replay.Forest
 open OMA.WeirdTwelve
 
@@ -4268,7 +3125,6 @@ structure Edge where
   x : ℕ
   y : ℕ
   post : List ℕ
-  deriving DecidableEq
 
 def exponentEdges {α : Type} (k s p u : ℕ) (emit : ℕ → ℕ → ℕ → α) :
     ℕ → ℕ → ℕ → ℕ → List α
@@ -4288,7 +3144,7 @@ private theorem exponentEdges_all {α : Type} (k s p u : ℕ) (emit : ℕ → �
   induction fuel generalizing e z g with
   | zero => rfl
   | succ fuel ih =>
-    simp only [exponentEdges, powers12]
+    simp only [exponentEdges, powers12_succ]
     split
     · rfl
     · simp only [List.all_cons, ih]
@@ -4324,72 +3180,61 @@ theorem enumerate (v r b s : ℕ) (f : Edge → Bool) (ps : List ℕ) :
       generalize (primeEdges v r b s ps).all f = z
       cases x <;> cases y <;> cases z <;> rfl
 
-abbrev Close := ℕ → ℕ → ℕ → Low → Bool
+/-- In a strictly increasing pool, the primes after p are determined by p. -/
+def afterPrime (ps : List ℕ) (p : ℕ) : List ℕ :=
+  ps.dropWhile (fun q => Nat.ble q p)
 
-def run (close : Close) (v : ℕ) : ℕ → ℕ → ℕ → Low → List ℕ → Bool
-  | 0, _, _, _, _ => false
-  | r+1, b, s, low, ps =>
-    let z := minRest12 v (r+1) ps
-    if cut12 b s z.1 z.2 || close b s z.1 low then true
-    else if r=0 then false else
-      primes12 v r b s (fun p e x y post => run close v r x y (Low.extend p e low) post) ps
+private theorem emitted_tail {a : Edge} {k s p z fuel i u g : ℕ} {ps : List ℕ}
+    (mem : a ∈ exponentEdges k s p z (fun e x y => (⟨p,e,x,y,ps⟩ : Edge)) fuel i u g) :
+    a.p = p ∧ a.post = ps := by
+  induction fuel generalizing i u g with
+  | zero => simp [exponentEdges] at mem
+  | succ fuel ih =>
+    simp only [exponentEdges] at mem
+    split at mem
+    · contradiction
+    · rcases List.mem_cons.mp mem with rfl | later
+      · exact ⟨rfl,rfl⟩
+      · exact ih later
 
-theorem run_children (close : Close) (v r b s : ℕ) (low : Low) (ps : List ℕ) (hr : 0<r)
-    (safe : primes12 v r b s (fun _ _ _ _ _ => true) ps=true)
-    (all : ∀ a∈primeEdges v r b s ps,
-      run close v r a.x a.y (Low.extend a.p a.e low) a.post=true) :
-    run close v (r+1) b s low ps = true := by
-  rw [run]
-  split
-  · rfl
-  · simp only [show ¬r=0 by omega, if_false]
-    let f (a : Edge) := run close v r a.x a.y (Low.extend a.p a.e low) a.post
-    exact (enumerate v r b s f ps).trans (by simpa only [safe, Bool.true_and, List.all_eq_true] using all)
+theorem suffix_of_mem {v r b s : ℕ} {ps : List ℕ} {a : Edge}
+    (sorted : ps.Pairwise (· < ·)) (mem : a ∈ primeEdges v r b s ps) :
+    a.p ∈ ps ∧ a.post = afterPrime ps a.p := by
+  induction ps with
+  | nil => simp [primeEdges] at mem
+  | cons p ps ih =>
+    obtain ⟨less,ordered⟩ := List.pairwise_cons.mp sorted
+    simp only [primeEdges] at mem
+    split at mem
+    · contradiction
+    · rcases List.mem_append.mp mem with first | later
+      · obtain ⟨prime,post⟩ := emitted_tail first
+        rw [prime,post]
+        refine ⟨.head _, ?_⟩
+        unfold afterPrime
+        rw [List.dropWhile_cons_of_pos (p := fun q => Nat.ble q p) (Nat.ble_eq_true_of_le (le_refl p))]
+        cases ps with
+        | nil => rfl
+        | cons q qs =>
+          have neq : ¬ Nat.ble q p = true := mt Nat.le_of_ble_eq_true (less q (.head _)).not_ge
+          rw [List.dropWhile_cons_of_neg (p := fun q => Nat.ble q p) neq]
+      · obtain ⟨hp,tail⟩ := ih ordered later
+        refine ⟨.tail _ hp, ?_⟩
+        unfold afterPrime at tail ⊢
+        rw [List.dropWhile_cons_of_pos (p := fun q => Nat.ble q a.p) (Nat.ble_eq_true_of_le (less a.p hp).le)]
+        exact tail
 
-def checkOther (close : Close) (v r b s : ℕ) (low : Low) (ps : List ℕ) (big : List Edge) : Bool :=
-  primes12 v r b s (fun p e x y post =>
-    decide ((⟨p,e,x,y,post⟩ : Edge) ∈ big) || run close v r x y (Low.extend p e low) post) ps
+def sameFront (a b : Edge) : Bool :=
+  Nat.beq a.p b.p && Nat.beq a.e b.e && Nat.beq a.x b.x && Nat.beq a.y b.y
 
-theorem run_split (close : Close) (v r b s : ℕ) (low : Low) (ps : List ℕ) (big : List Edge)
-    (hr : 0<r) (rest : checkOther close v r b s low ps big=true)
-    (done : ∀ a∈big, run close v r a.x a.y (Low.extend a.p a.e low) a.post=true) :
-    run close v (r+1) b s low ps=true := by
-  let test (a : Edge) := decide (a ∈ big) || run close v r a.x a.y (Low.extend a.p a.e low) a.post
-  have h : primes12 v r b s (fun p e x y post => test ⟨p,e,x,y,post⟩) ps=true := rest
-  rw [enumerate v r b s test, Bool.and_eq_true, List.all_eq_true] at h
-  apply run_children close v r b s low ps hr h.1
-  intro a ha
-  have ok := h.2 a ha
-  change (decide (a∈big) || _) = true at ok
-  simp only [Bool.or_eq_true] at ok
-  rcases ok with inBig | val
-  · exact done a (of_decide_eq_true inBig)
-  · exact val
-
-theorem run_original (v r b s : ℕ) (low : Low) (ps : List ℕ) :
-    run closed v r b s low ps = replay v r b s low ps := by
-  induction r generalizing b s low ps with
-  | zero => rfl
-  | succ r ih =>
-    rw [run, replay]
-    split
-    · rfl
-    · split
-      · rfl
-      · apply congrArg (fun f => primes12 v r b s f ps)
-        funext p e x y post
-        exact ih x y (Low.extend p e low) post
-
-theorem run_at_children (close : Close) (v r b s bound : ℕ) (low : Low) (ps : List ℕ) (hr : 0<r)
-    (safe : primes12 v r b s (fun _ _ _ _ _ => true) ps=true)
-    (count : (primeEdges v r b s ps).length=bound)
-    (atEach : ∀ i : Fin bound, ∀ a, (primeEdges v r b s ps)[i.val]?=some a →
-      run close v r a.x a.y (Low.extend a.p a.e low) a.post=true) :
-    run close v (r+1) b s low ps=true := by
-  apply run_children close v r b s low ps hr safe
-  intro a ha
-  obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp ha
-  exact atEach ⟨i, by omega⟩ a (by simpa [List.getElem?_eq_getElem hi] using congrArg some hget)
+theorem edge_eq {a b : Edge} {ps : List ℕ} (ha : a.post = afterPrime ps a.p)
+    (hb : b.post = afterPrime ps b.p) (ok : sameFront a b = true) : a = b := by
+  rcases a with ⟨p,e,x,y,post⟩
+  rcases b with ⟨q,f,z,t,tail⟩
+  simp only [sameFront, Bool.and_eq_true, Nat.beq_eq] at ok
+  obtain ⟨⟨⟨rfl,rfl⟩,rfl⟩,rfl⟩ := ok
+  have eq : post = tail := ha.trans hb.symm
+  rw [eq]
 
 end OMA.WeirdEleven.Replay.Forest
 end
@@ -4407,21 +3252,23 @@ structure Node where
   s : ℕ
   low : Replay.Low
   pool : List ℕ
+  sorted : pool.Pairwise (· < ·)
 
 def first (e : ℕ) : Node :=
-  ⟨8, 3^e, (3^(e+1)-1)/2, Narrow.extend 3 e Replay.Low.initial, Replay.wide⟩
+  ⟨8, 3^e, (3^(e+1)-1)/2, Narrow.extend 3 e Replay.Low.initial, Replay.wide, Replay.wideAtlas.sorted⟩
 
 def edge (u : Node) (key : ℕ) : Edge :=
   let i := key/48
   let p := Replay.wide[i]?.getD 0
   let e := key%48+1
-  ⟨p,e,u.b*p^e,u.s*((p^(e+1)-1)/(p-1)),Replay.wide.drop (i+1)⟩
+  ⟨p,e,u.b*p^e,u.s*((p^(e+1)-1)/(p-1)),afterPrime u.pool p⟩
 
 def next (u : Node) (key : ℕ) : Node :=
   let a := edge u key
-  ⟨u.later-1,a.x,a.y,Narrow.extend a.p a.e u.low,a.post⟩
+  ⟨u.later-1,a.x,a.y,Narrow.extend a.p a.e u.low,a.post,
+    u.sorted.sublist (List.dropWhile_sublist (fun q => Nat.ble q a.p))⟩
 
-abbrev Good (u : Node) : Prop := Combo.run Window.pairTests 20000 (u.later+1) u.b u.s u.low u.pool = true
+abbrev Good (u : Node) : Prop := Combo.run OMA.WeirdSmallFactor.screened4093 20000 (u.later+1) u.b u.s u.low u.pool = true
 
 structure Done (u : Node) where
   key : ℕ
@@ -4429,19 +3276,21 @@ structure Done (u : Node) where
 
 def remainder (u : Node) (keys : List ℕ) : Bool :=
   decide (1<u.later) && primes12 20000 u.later u.b u.s (fun p e x y post =>
-    decide ((⟨p,e,x,y,post⟩ : Edge) ∈ keys.map (edge u)) ||
-    Combo.run Window.pairTests 20000 u.later x y (Narrow.extend p e u.low) post) u.pool
+    (keys.any fun key => sameFront ⟨p,e,x,y,post⟩ (edge u key)) ||
+    Combo.run OMA.WeirdSmallFactor.screened4093 20000 u.later x y (Narrow.extend p e u.low) post) u.pool
 
 theorem joinKeys (u : Node) (keys : List ℕ) (rest : remainder u keys = true)
     (children : List (Done u)) (same : children.map Done.key = keys) : Good u := by
   simp only [remainder, Bool.and_eq_true, decide_eq_true_eq] at rest
   obtain ⟨hr,rest⟩ := rest
-  let checked (a : Edge) := Combo.run Window.pairTests 20000 u.later a.x a.y (Narrow.extend a.p a.e u.low) a.post
-  let test (a : Edge) := decide (a ∈ keys.map (edge u)) || checked a
+  let checked (a : Edge) := Combo.run OMA.WeirdSmallFactor.screened4093 20000 u.later a.x a.y (Narrow.extend a.p a.e u.low) a.post
+  let test (a : Edge) := (keys.any fun k => sameFront a (edge u k)) || checked a
   change primes12 20000 u.later u.b u.s (fun p e x y post => test ⟨p,e,x,y,post⟩) u.pool = true at rest
   rw [enumerate _ _ _ _ test, Bool.and_eq_true, List.all_eq_true] at rest
-  change Combo.run Window.pairTests 20000 (u.later+1) u.b u.s u.low u.pool = true
+  change Combo.run OMA.WeirdSmallFactor.screened4093 20000 (u.later+1) u.b u.s u.low u.pool = true
   rw [Combo.run]
+  split
+  · rfl
   split
   · rfl
   · simp only [show u.later≠0 by omega,show u.later≠1 by omega,if_false]
@@ -4450,19 +3299,21 @@ theorem joinKeys (u : Node) (keys : List ℕ) (rest : remainder u keys = true)
     refine ⟨rest.1,?_⟩
     intro a ha
     have h := rest.2 a ha
-    change (decide (a ∈ keys.map (edge u)) || checked a) = true at h
+    change ((keys.any fun k => sameFront a (edge u k)) || checked a) = true at h
     simp only [Bool.or_eq_true] at h
     rcases h with matchKey | ok
-    · rcases List.mem_map.mp (of_decide_eq_true matchKey) with ⟨k,hk,rfl⟩
+    · obtain ⟨k,hk,agree⟩ := List.any_eq_true.mp matchKey
+      have eq : a = edge u k := edge_eq (suffix_of_mem u.sorted ha).2 rfl agree
+      subst a
       rw [← same] at hk
       rcases List.mem_map.mp hk with ⟨v,hv,rfl⟩
       have ok := v.valid
-      change Combo.run Window.pairTests 20000 (u.later-1+1) _ _ _ _ = true at ok
+      change Combo.run OMA.WeirdSmallFactor.screened4093 20000 (u.later-1+1) _ _ _ _ = true at ok
       rwa [Nat.sub_add_cancel (by omega : 1 ≤ u.later)] at ok
     · exact ok
 
 def root (sentinel e : ℕ) (ps : List ℕ) : Bool :=
-  Combo.run Window.pairTests sentinel 9 (3^e) ((3^(e+1)-1)/2) (Narrow.extend 3 e Replay.Low.initial) ps
+  Combo.run OMA.WeirdSmallFactor.screened4093 sentinel 9 (3^e) ((3^(e+1)-1)/2) (Narrow.extend 3 e Replay.Low.initial) ps
 
 theorem result (e : ℕ) (h : Good (first e)) : root 20000 e Replay.wide = true := h
 
@@ -4714,7 +3565,6 @@ theorem minimum_valid {ss : List Slot} {xs : Coordinates}
       obtain ⟨z, hzmem, hzfit⟩ := exists_fit_of_mem ht htmem
       simpa only [Slot.minimum, hfit.2.1, hzfit.2.1] using horder z hzmem
 
-
 open Finset
 
 structure Box where
@@ -4849,7 +3699,6 @@ theorem tightlySorted_pairwise {ds : List ℕ} (h : tightlySorted ds = true) :
 
 theorem tightlySorted_nodup {ds : List ℕ} (h : tightlySorted ds = true) : ds.Nodup :=
   (tightlySorted_pairwise h).imp Nat.ne_of_lt
-
 
 theorem forall₂_slot_split {ss : List Slot} {xs : Coordinates} {i : ℕ} {s : Slot}
     (h : List.Forall₂ Slot.Fits ss xs) (hi : ss[i]? = some s) (hf : s.fixed = false) :
@@ -5243,39 +4092,15 @@ theorem closeBelow_jump_next {ss : List Slot} {B p stop r : ℕ}
     · exact hskip xs ((q, e) :: ys)
         ⟨hx, ⟨Nat.le_of_not_gt hqcut, hqlo, hq, hqodd, he, ht⟩, hlen⟩ hcoord hsize hw hprim
 
-/-- A structurally recursive composite test for certificate replay. Finding
-any proper factor is sufficient to omit a prime branch. -/
-def hasOddFactor (n : ℕ) : ℕ → ℕ → Bool
-  | 0, _ => false
-  | fuel + 1, d =>
-    if n < d * d then false
-    else if n % d = 0 then true
-    else hasOddFactor n fuel (d + 2)
-
-theorem hasOddFactor_false_of_prime {n : ℕ} (hp : n.Prime) (fuel d : ℕ)
-    (hd : 2 ≤ d) : hasOddFactor n fuel d = false := by
-  induction fuel generalizing d with
-  | zero => rfl
-  | succ fuel ih =>
-    rw [hasOddFactor]
-    split
-    · rfl
-    · next h =>
-      have hlt : d < n := by
-        have h₂ := Nat.mul_le_mul_right d hd
-        omega
-      have hmod : n % d ≠ 0 := by
-        intro hmod
-        rcases (Nat.dvd_prime hp).mp (Nat.dvd_of_mod_eq_zero hmod) with h₁ | hn
-        · omega
-        · omega
-      exact (if_neg hmod).trans (ih (d + 2) (by omega))
-
-def mayBeOddPrime (n : ℕ) : Bool := !hasOddFactor n n 3
+/-- Test against a product of smaller primes. False positives cost a branch
+but cannot lead to a prime being skipped. -/
+def mayBeOddPrime (n : ℕ) : Bool :=
+  Nat.beq (n.gcd (OMA.WeirdWheel.modulus n)) 1
 
 theorem mayBeOddPrime_of_prime {n : ℕ} (hp : n.Prime) : mayBeOddPrime n = true := by
-  simp [mayBeOddPrime, hasOddFactor_false_of_prime hp]
-
+  rw [mayBeOddPrime, Nat.beq_eq]
+  have h := OMA.WeirdWheel.coprime n [(n,1)] (by simp [hp])
+  simpa [OMA.WeirdSeven.factValue] using h.gcd_eq_one
 
 /-- Advance past at most `fuel` odd composite numbers. A stopped scan is
 still a lower bound, whether or not its returned endpoint is prime. -/
@@ -5428,7 +4253,6 @@ theorem close_of_ranked_upper {b : Box} (hnext : 1 < b.next) (hodd : Odd b.next)
   rw [coordinate_index_eq, divisorSum_eq hvalid, ← Nat.abundancyIndex] at hle
   exact (Nat.abundant_iff_two_lt_abundancyIndex.mp hw.1).not_ge hle
 
-
 def exponentBudget (B : ℕ) (b : Box) : ℕ :=
   (B - 1) / (number b.minimum * (tailPrimeFloor b.next b.remaining).prod)
 
@@ -5546,7 +4370,6 @@ theorem numericalFit_cap {ss : List Slot} {xs : Coordinates} {R : ℕ}
         omega
       · simp [exponentCapSlot, hf, hx.2.2.2 hf]
     exact .cons ⟨hx, he⟩ (ih hsizeTail)
-
 
 theorem match_capped_numericalFit {b : Box} {B : ℕ} {xs ys : Coordinates}
     (hnext : 1 < b.next) (hodd : Odd b.next) (hmatch : b.Matches xs ys)
@@ -5751,35 +4574,25 @@ theorem cover_reflected_bits {n a b : ℕ} {small ds : List ℕ}
   rw [← sum_toFinset_of_nodup hnd] at hb' ⊢
   exact cover_mono hsub (subsetSumIntervalReflect hc hab hb')
 
-def divisorsFromCoordinates : Coordinates → List ℕ
+def mergeDivisors : ℕ → List ℕ → List ℕ → List ℕ :=
+  Nat.rec (motive := fun _ => List ℕ → List ℕ → List ℕ)
+    (fun xs ys => xs ++ ys) (fun _ merge xs ys =>
+      List.casesOn xs ys (fun x xt =>
+        List.casesOn ys xs (fun y yt =>
+          cond (Nat.ble x y) (x :: merge xt ys) (y :: merge xs yt))))
+
+/-- Produce candidate divisors by merging scaled copies. The list is independently
+checked for ordering, divisibility and coverage by the certificate checker. -/
+def sortedDivisors : Coordinates → List ℕ
   | [] => [1]
   | (p, e) :: fs =>
-    let ds := divisorsFromCoordinates fs
-    (List.range (e + 1)).flatMap (fun i => ds.map (fun d => d * p ^ i))
-
-def mergeDivisors : ℕ → List ℕ → List ℕ → List ℕ
-  | 0, xs, ys => xs ++ ys
-  | _ + 1, [], ys => ys
-  | _ + 1, xs, [] => xs
-  | fuel + 1, x :: xs, y :: ys =>
-    if x ≤ y then x :: mergeDivisors fuel xs (y :: ys)
-    else y :: mergeDivisors fuel (x :: xs) ys
-
-def sortDivisors : ℕ → List ℕ → List ℕ
-  | 0, ds => ds
-  | fuel + 1, ds =>
-    if ds.length < 2 then ds
-    else
-      let mid := ds.length / 2
-      mergeDivisors ds.length (sortDivisors fuel (ds.take mid)) (sortDivisors fuel (ds.drop mid))
-
-def sortedDivisors (fs : Coordinates) : List ℕ :=
-  sortDivisors 30 (divisorsFromCoordinates fs)
+    let ds := sortedDivisors fs
+    Nat.rec (motive := fun _ => List ℕ) ds
+      (fun i xs => mergeDivisors ((i+2)*ds.length) ds (xs.map (Nat.mul p))) e
 
 def smallPrefix : ℕ → List ℕ → List ℕ
   | _, [] => []
   | room, d :: ds => if d ≤ room then d :: smallPrefix (room - d) ds else []
-
 
 def highestPresent : ℕ → ℕ → ℕ → ℕ
   | 0, _, lo => lo
@@ -6121,17 +4934,35 @@ theorem gapUpTo_of_central_and_low {n C G : ℕ}
   have hle : (∑ v ∈ t, v) ≤ S := sum_le_sum_of_subset hsmall
   omega
 
+/-- Bit j is set if some subset sum is in [j,j+G). -/
+def windowBits (bits : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | G+1 => windowBits bits G ||| (bits >>> G)
+
+theorem windowBits_hit {bits j G : ℕ} (h : (windowBits bits G).testBit j = true) :
+    ∃ i < G, bits.testBit (j+i) = true := by
+  induction G with
+  | zero => simp [windowBits] at h
+  | succ G ih =>
+    rw [windowBits, Nat.testBit_or, Nat.testBit_shiftRight, Bool.or_eq_true] at h
+    rcases h with h | h
+    · obtain ⟨i,hi,hit⟩ := ih h
+      exact ⟨i, by omega, hit⟩
+    · exact ⟨G, by omega, by simpa [Nat.add_comm] using h⟩
+
 def lowDensityOk (ds : List ℕ) (C G : ℕ) : Bool :=
-  let bits := subsetBits ds
-  (List.range (C + 1 - G)).all (fun j =>
-    (List.range G).any (fun i => bits.testBit (j + i)))
+  let mask := 2^(C+1-G)-1
+  Nat.beq (windowBits (subsetBits ds) G &&& mask) mask
 
 theorem lowDensityOk_sound {ds : List ℕ} {C G : ℕ} (hn : ds.Nodup)
     (h : lowDensityOk ds C G = true) : DenseLowSums ds.toFinset C G := by
   intro j hj
-  simp only [lowDensityOk, List.all_eq_true, List.any_eq_true, List.mem_range] at h
-  obtain ⟨i, hi, hbit⟩ := h j (by omega)
-  exact ⟨j + i, by omega, by omega, testBit_subsetBits hn hbit⟩
+  simp only [lowDensityOk, Nat.beq_eq] at h
+  have bit := congrArg (fun n : ℕ => n.testBit j) h
+  have lt : j < C+1-G := by omega
+  simp only [Nat.testBit_and, Nat.testBit_two_pow_sub_one, decide_eq_true lt, Bool.and_true] at bit
+  obtain ⟨i, hi, hbit⟩ := windowBits_hit bit
+  exact ⟨j+i, by omega, by omega, testBit_subsetBits hn hbit⟩
 
 def lowModulusOk (ds : List ℕ) (C M : ℕ) : Bool :=
   let bits := subsetBits ds
@@ -6281,7 +5112,6 @@ theorem cover_raise_existing_prime {u q a C G : ℕ}
   change Covered (D ∪ E) C (((∑ x ∈ D, x) + ∑ x ∈ E, x) - C) at hf
   rw [← Finset.sum_union hDis, hUnion] at hf
   exact hf
-
 
 theorem properDivisorSubsetOfDvd {n m : ℕ} (hm : 0 < m) (h : n ∣ m) :
     n.properDivisors ⊆ m.properDivisors := by
@@ -6454,7 +5284,6 @@ theorem paletteModulus_dvd_append {b : Box} {xs : Coordinates}
       Nat.gcd_dvd_right _ _
     rw [divisorSum_append]
     exact dvd_mul_of_dvd_left (hg.trans (fixedPowerSum_prod_dvd hfit)) _
-
 
 theorem number_of_fits_mul {ss : List Slot} {xs : Coordinates}
     (h : List.Forall₂ Slot.Fits ss xs) :
@@ -7121,1553 +5950,21 @@ theorem VerifiedBoxes.sound {B : ℕ} {Q : ℕ → Prop} {cuts : List Box}
     · exact hd
     · exact ih hb
 
-theorem verifyBlock {B C fuel : ℕ} {exc : List ℕ} {b : Box} {cuts : List Box}
-    (suggestions : List (Box × ℕ))
-    (hf : VerifiedBoxes B (residualCondition C exc) cuts)
-    (hnext : 1 < b.next) (hodd : Odd b.next)
-    (h : replayCentral B C exc (fun q => cuts.any (boxEqual q))
-      (fun q => ((suggestions.find? (fun entry => boxEqual q entry.1)).map Prod.snd).getD 0)
-      fuel b = true) :
-    b.ClosedWhere B (residualCondition C exc) := by
-  apply replayCentral_sound (fun _ h => h.1) (fun _ h => h.2) _ hnext hodd h
-  intro q hq
-  obtain ⟨c, hc, he⟩ := List.any_eq_true.mp hq
-  exact (boxEqual_iff_eq q c).mp he ▸ hf.sound hc
-
-theorem powerSum_mod_two {p : ℕ} (hp : Odd p) (e : ℕ) :
-    powerSum p e % 2 = (e + 1) % 2 := by
-  induction e with
-  | zero => rfl
-  | succ e ih =>
-    have hpow : p ^ (e + 1) % 2 = 1 := Nat.odd_iff.mp (hp.pow)
-    rw [powerSum, Nat.add_mod, ih, hpow]
-    omega
-
-theorem powerSum_odd_exponent_even {p e : ℕ} (hp : Odd p)
-    (hodd : Odd (powerSum p e)) : Even e := by
-  have h := Nat.odd_iff.mp hodd
-  rw [powerSum_mod_two hp] at h
-  exact Nat.even_iff.mpr (by omega)
-
-theorem squaredFloor_le_number {ps : List ℕ} {xs : Coordinates}
-    (hr : RankFloor ps xs) (hlen : ps.length ≤ xs.length)
-    (hp : ∀ x ∈ xs, x.1.Prime ∧ 2 ≤ x.2) : ps.prod ^ 2 ≤ number xs := by
-  induction ps generalizing xs with
-  | nil => exact number_pos (fun x hx => (hp x hx).1)
-  | cons p ps ih =>
-    cases xs with
-    | nil => simp at hlen
-    | cons x xs =>
-      obtain ⟨q, e⟩ := x
-      obtain ⟨hle, ht⟩ := hr
-      obtain ⟨hq, he⟩ := hp (q, e) (by simp)
-      have h : p ^ 2 ≤ q ^ e :=
-        (Nat.pow_le_pow_left hle 2).trans (Nat.pow_le_pow_right hq.pos he)
-      simp only [List.prod_cons, mul_pow, number_cons]
-      exact Nat.mul_le_mul h
-        (ih ht (by simpa using hlen) (fun y hy => hp y (List.mem_cons_of_mem _ hy)))
-
-theorem even_excess_of_support {r n : ℕ} (hn : n < 10 ^ 21)
-    (ho : Odd n) (hnA : n.Abundant) (h3 : 3 ∣ n) (hc : n.primeFactors.card = r + 1)
-    (hbound : 10 ^ 21 ≤ (3 * (tailPrimeFloor 5 r).prod) ^ 2) :
-    Even (excess n) := by
-  have hsum := Nat.sum_divisors_eq_sum_properDivisors_add_self (n := n)
-  change _ = properSum n + n at hsum
-  have hA : n < properSum n := hnA
-  have heq : ∑ d ∈ n.divisors, d = 2 * n + excess n := by
-    unfold excess
-    omega
-  by_contra hnotEven
-  have hoE : Odd (excess n) := Nat.not_even_iff_odd.mp hnotEven
-  have hoddSum : Odd (∑ d ∈ n.divisors, d) := by
-    rw [heq]
-    exact ((even_two.mul_right n).add_odd hoE)
-  obtain ⟨ys, hshape, hlo⟩ := primeCoordinates_three ho h3
-  let x := (3, n.factorization 3)
-  have hprime : (x :: ys).Pairwise (fun a b => a.1 < b.1) := by
-    rw [← hshape]
-    exact primeCoordinates_pairwise n
-  have hx (y : ℕ × ℕ) (hy : y ∈ x :: ys) : y.1.Prime ∧ Odd y.1 ∧ 0 < y.2 := by
-    have hmem : y ∈ primeCoordinates n := hshape.symm ▸ hy
-    exact ⟨(primeCoordinates_prime_pos hmem).1,
-      primeCoordinates_odd ho hmem, (primeCoordinates_prime_pos hmem).2⟩
-  have hvalid : PrimeCoordinates (x :: ys) := ⟨fun y hy => (hx y hy).1, hprime⟩
-  have he : number (x :: ys) = n := by
-    change number ((3, n.factorization 3) :: ys) = n
-    rw [← hshape]
-    exact primeCoordinates_prod ho.pos.ne'
-  have hs : Odd (divisorSum (x :: ys)) := by
-    rw [divisorSum_eq hvalid, he]
-    exact hoddSum
-  have hexp (y : ℕ × ℕ) (hy : y ∈ x :: ys) : 2 ≤ y.2 := by
-    obtain ⟨_, hodd, hpos⟩ := hx y hy
-    have hd : powerSum y.1 y.2 ∣ divisorSum (x :: ys) :=
-      List.dvd_prod (List.mem_map_of_mem hy)
-    obtain ⟨t, ht⟩ := powerSum_odd_exponent_even hodd (hs.of_dvd_nat hd)
-    omega
-  have hlen : ys.length = r := by
-    have h := primeCoordinates_length n
-    rw [hshape, List.length_cons, hc] at h
-    omega
-  have htail : TailFits 5 ys :=
-    tailFits_of_sorted (by decide) hlo (fun y hy => hx y (List.mem_cons_of_mem _ hy))
-      (List.pairwise_cons.mp hprime).2
-  have htailProd := squaredFloor_le_number (tailPrimeFloor_correct (by decide) htail r)
-    (by rw [tailPrimeFloor_length, hlen]) (fun y hy =>
-      ⟨(hx y (List.mem_cons_of_mem _ hy)).1, hexp y (List.mem_cons_of_mem _ hy)⟩)
-  have hxpow : 3 ^ 2 ≤ x.1 ^ x.2 :=
-    Nat.pow_le_pow_right (by decide : 0 < 3) (hexp x (by simp))
-  rw [mul_pow] at hbound
-  have hsize := hbound.trans (Nat.mul_le_mul hxpow htailProd)
-  rw [← number_cons, he] at hsize
-  exact hn.not_ge hsize
-
 end OMA.WeirdTen.High
 end
 
 section
 namespace OMA.WeirdTen.High
 
+/-- Each value k is only a suggested prefix length for the cover.
+For the boxes visited, the two three-bit table entries have xor k.
+For all inputs, a positive suggestion must still pass coverCheck. -/
 def ten80HintNum (n : ℕ) : ℕ :=
-(if n ≤ 148785 then
-(if n ≤ 40185 then
-(if n ≤ 22185 then
-(if n ≤ 7215 then
-(if n ≤ 3915 then
-(if n ≤ 2805 then
-(if n ≤ 2145 then
-(if n ≤ 1755 then
-(if n ≤ 1485 then
-(if n = 1485 then 3 else 0) else
-(if n = 1755 then 3 else 0)) else
-(if n ≤ 1995 then
-(if n = 1995 then 3 else 0) else
-(if n ≤ 2079 then
-(if n = 2079 then 3 else 0) else
-(if n = 2145 then 4 else 0)))) else
-(if n ≤ 2457 then
-(if n ≤ 2295 then
-(if n = 2295 then 3 else 0) else
-(if n ≤ 2415 then
-(if n = 2415 then 3 else 0) else
-(if n = 2457 then 3 else 0))) else
-(if n ≤ 2475 then
-(if n = 2475 then 3 else 0) else
-(if n ≤ 2565 then
-(if n = 2565 then 3 else 0) else
-(if n = 2805 then 4 else 0))))) else
-(if n ≤ 3213 then
-(if n ≤ 3045 then
-(if n ≤ 2925 then
-(if n = 2925 then 3 else 0) else
-(if n = 3045 then 4 else 0)) else
-(if n ≤ 3105 then
-(if n = 3105 then 3 else 0) else
-(if n ≤ 3135 then
-(if n = 3135 then 4 else 0) else
-(if n = 3213 then 3 else 0)))) else
-(if n ≤ 3675 then
-(if n ≤ 3255 then
-(if n = 3255 then 4 else 0) else
-(if n ≤ 3591 then
-(if n = 3591 then 3 else 0) else
-(if n = 3675 then 3 else 0))) else
-(if n ≤ 3795 then
-(if n = 3795 then 4 else 0) else
-(if n ≤ 3825 then
-(if n = 3825 then 3 else 0) else
-(if n = 3915 then 3 else 0)))))) else
-(if n ≤ 4851 then
-(if n ≤ 4347 then
-(if n ≤ 4185 then
-(if n ≤ 3927 then
-(if n = 3927 then 4 else 0) else
-(if n = 4185 then 3 else 0)) else
-(if n ≤ 4275 then
-(if n = 4275 then 3 else 0) else
-(if n ≤ 4305 then
-(if n = 4305 then 4 else 0) else
-(if n = 4347 then 3 else 0)))) else
-(if n ≤ 4515 then
-(if n ≤ 4389 then
-(if n = 4389 then 4 else 0) else
-(if n ≤ 4485 then
-(if n = 4485 then 4 else 0) else
-(if n = 4515 then 4 else 0))) else
-(if n ≤ 4641 then
-(if n = 4641 then 4 else 0) else
-(if n ≤ 4785 then
-(if n = 4785 then 4 else 0) else
-(if n = 4851 then 3 else 0))))) else
-(if n ≤ 5481 then
-(if n ≤ 5175 then
-(if n ≤ 4935 then
-(if n = 4935 then 4 else 0) else
-(if n ≤ 5115 then
-(if n = 5115 then 4 else 0) else
-(if n = 5175 then 3 else 0))) else
-(if n ≤ 5187 then
-(if n = 5187 then 4 else 0) else
-(if n ≤ 5445 then
-(if n = 5445 then 3 else 0) else
-(if n = 5481 then 3 else 0)))) else
-(if n ≤ 6405 then
-(if n ≤ 5655 then
-(if n = 5655 then 4 else 0) else
-(if n ≤ 5733 then
-(if n = 5733 then 3 else 0) else
-(if n = 6405 then 4 else 0))) else
-(if n ≤ 6525 then
-(if n = 6525 then 3 else 0) else
-(if n ≤ 6975 then
-(if n = 6975 then 3 else 0) else
-(if n = 7215 then 4 else 0))))))) else
-(if n ≤ 15939 then
-(if n ≤ 12495 then
-(if n ≤ 9675 then
-(if n ≤ 9009 then
-(if n ≤ 8325 then
-(if n = 8325 then 3 else 0) else
-(if n = 9009 then 4 else 0)) else
-(if n ≤ 9225 then
-(if n = 9225 then 3 else 0) else
-(if n ≤ 9405 then
-(if n = 9405 then 4 else 0) else
-(if n = 9675 then 3 else 0)))) else
-(if n ≤ 11115 then
-(if n ≤ 9945 then
-(if n = 9945 then 4 else 0) else
-(if n ≤ 10575 then
-(if n = 10575 then 3 else 0) else
-(if n = 11115 then 4 else 0))) else
-(if n ≤ 11385 then
-(if n = 11385 then 3 else 0) else
-(if n ≤ 11781 then
-(if n = 11781 then 4 else 0) else
-(if n = 12495 then 4 else 0))))) else
-(if n ≤ 13923 then
-(if n ≤ 13275 then
-(if n ≤ 13167 then
-(if n = 13167 then 4 else 0) else
-(if n = 13275 then 3 else 0)) else
-(if n ≤ 13455 then
-(if n = 13455 then 4 else 0) else
-(if n ≤ 13725 then
-(if n = 13725 then 3 else 0) else
-(if n = 13923 then 4 else 0)))) else
-(if n ≤ 15225 then
-(if n ≤ 14355 then
-(if n = 14355 then 3 else 0) else
-(if n ≤ 14535 then
-(if n = 14535 then 4 else 0) else
-(if n = 15225 then 3 else 0))) else
-(if n ≤ 15345 then
-(if n = 15345 then 3 else 0) else
-(if n ≤ 15561 then
-(if n = 15561 then 4 else 0) else
-(if n = 15939 then 4 else 0)))))) else
-(if n ≤ 19575 then
-(if n ≤ 17745 then
-(if n ≤ 16575 then
-(if n ≤ 16275 then
-(if n = 16275 then 3 else 0) else
-(if n = 16575 then 4 else 0)) else
-(if n ≤ 16965 then
-(if n = 16965 then 4 else 0) else
-(if n ≤ 17595 then
-(if n = 17595 then 4 else 0) else
-(if n = 17745 then 4 else 0)))) else
-(if n ≤ 18525 then
-(if n ≤ 18135 then
-(if n = 18135 then 4 else 0) else
-(if n ≤ 18315 then
-(if n = 18315 then 3 else 0) else
-(if n = 18525 then 4 else 0))) else
-(if n ≤ 18837 then
-(if n = 18837 then 4 else 0) else
-(if n ≤ 19425 then
-(if n = 19425 then 3 else 0) else
-(if n = 19575 then 2 else 0))))) else
-(if n ≤ 21021 then
-(if n ≤ 20295 then
-(if n ≤ 19665 then
-(if n = 19665 then 4 else 0) else
-(if n ≤ 20097 then
-(if n = 20097 then 4 else 0) else
-(if n = 20295 then 3 else 0))) else
-(if n ≤ 20349 then
-(if n = 20349 then 4 else 0) else
-(if n ≤ 20925 then
-(if n = 20925 then 2 else 0) else
-(if n = 21021 then 4 else 0)))) else
-(if n ≤ 21525 then
-(if n ≤ 21285 then
-(if n = 21285 then 3 else 0) else
-(if n ≤ 21483 then
-(if n = 21483 then 4 else 0) else
-(if n = 21525 then 3 else 0))) else
-(if n ≤ 21645 then
-(if n = 21645 then 3 else 0) else
-(if n ≤ 21879 then
-(if n = 21879 then 4 else 0) else
-(if n = 22185 then 4 else 0)))))))) else
-(if n ≤ 32085 then
-(if n ≤ 27675 then
-(if n ≤ 24795 then
-(if n ≤ 23925 then
-(if n ≤ 23265 then
-(if n ≤ 22575 then
-(if n = 22575 then 3 else 0) else
-(if n = 23265 then 3 else 0)) else
-(if n ≤ 23715 then
-(if n = 23715 then 4 else 0) else
-(if n ≤ 23751 then
-(if n = 23751 then 4 else 0) else
-(if n = 23925 then 3 else 0)))) else
-(if n ≤ 24453 then
-(if n ≤ 23985 then
-(if n = 23985 then 3 else 0) else
-(if n ≤ 24225 then
-(if n = 24225 then 4 else 0) else
-(if n = 24453 then 4 else 0))) else
-(if n ≤ 24633 then
-(if n = 24633 then 4 else 0) else
-(if n ≤ 24675 then
-(if n = 24675 then 3 else 0) else
-(if n = 24795 then 4 else 0))))) else
-(if n ≤ 25641 then
-(if n ≤ 25155 then
-(if n ≤ 24975 then
-(if n = 24975 then 2 else 0) else
-(if n = 25155 then 3 else 0)) else
-(if n ≤ 25389 then
-(if n = 25389 then 4 else 0) else
-(if n ≤ 25575 then
-(if n = 25575 then 3 else 0) else
-(if n = 25641 then 4 else 0)))) else
-(if n ≤ 27195 then
-(if n ≤ 26235 then
-(if n = 26235 then 3 else 0) else
-(if n ≤ 26505 then
-(if n = 26505 then 4 else 0) else
-(if n = 27195 then 4 else 0))) else
-(if n ≤ 27495 then
-(if n = 27495 then 3 else 0) else
-(if n ≤ 27531 then
-(if n = 27531 then 4 else 0) else
-(if n = 27675 then 2 else 0)))))) else
-(if n ≤ 30195 then
-(if n ≤ 29025 then
-(if n ≤ 28275 then
-(if n ≤ 27825 then
-(if n = 27825 then 3 else 0) else
-(if n = 28275 then 4 else 0)) else
-(if n ≤ 28305 then
-(if n = 28305 then 4 else 0) else
-(if n ≤ 28413 then
-(if n = 28413 then 4 else 0) else
-(if n = 29025 then 2 else 0)))) else
-(if n ≤ 29601 then
-(if n ≤ 29205 then
-(if n = 29205 then 3 else 0) else
-(if n ≤ 29325 then
-(if n = 29325 then 4 else 0) else
-(if n = 29601 then 4 else 0))) else
-(if n ≤ 29799 then
-(if n = 29799 then 4 else 0) else
-(if n ≤ 30015 then
-(if n = 30015 then 4 else 0) else
-(if n = 30195 then 3 else 0))))) else
-(if n ≤ 31059 then
-(if n ≤ 30525 then
-(if n ≤ 30225 then
-(if n = 30225 then 4 else 0) else
-(if n ≤ 30303 then
-(if n = 30303 then 4 else 0) else
-(if n = 30525 then 3 else 0))) else
-(if n ≤ 30975 then
-(if n = 30975 then 3 else 0) else
-(if n ≤ 31005 then
-(if n = 31005 then 3 else 0) else
-(if n = 31059 then 4 else 0)))) else
-(if n ≤ 31725 then
-(if n ≤ 31365 then
-(if n = 31365 then 4 else 0) else
-(if n ≤ 31635 then
-(if n = 31635 then 4 else 0) else
-(if n = 31725 then 2 else 0))) else
-(if n ≤ 31977 then
-(if n = 31977 then 4 else 0) else
-(if n ≤ 32025 then
-(if n = 32025 then 3 else 0) else
-(if n = 32085 then 4 else 0))))))) else
-(if n ≤ 36135 then
-(if n ≤ 34713 then
-(if n ≤ 33201 then
-(if n ≤ 32775 then
-(if n ≤ 32571 then
-(if n = 32571 then 4 else 0) else
-(if n = 32775 then 4 else 0)) else
-(if n ≤ 32895 then
-(if n = 32895 then 4 else 0) else
-(if n ≤ 33165 then
-(if n = 33165 then 3 else 0) else
-(if n = 33201 then 4 else 0)))) else
-(if n ≤ 33825 then
-(if n ≤ 33579 then
-(if n = 33579 then 4 else 0) else
-(if n ≤ 33705 then
-(if n = 33705 then 3 else 0) else
-(if n = 33825 then 3 else 0))) else
-(if n ≤ 34335 then
-(if n = 34335 then 3 else 0) else
-(if n ≤ 34515 then
-(if n = 34515 then 3 else 0) else
-(if n = 34713 then 4 else 0))))) else
-(if n ≤ 35475 then
-(if n ≤ 35145 then
-(if n ≤ 35055 then
-(if n = 35055 then 4 else 0) else
-(if n = 35145 then 3 else 0)) else
-(if n ≤ 35175 then
-(if n = 35175 then 3 else 0) else
-(if n ≤ 35217 then
-(if n = 35217 then 4 else 0) else
-(if n = 35475 then 3 else 0)))) else
-(if n ≤ 35775 then
-(if n ≤ 35595 then
-(if n = 35595 then 3 else 0) else
-(if n ≤ 35685 then
-(if n = 35685 then 3 else 0) else
-(if n = 35775 then 2 else 0))) else
-(if n ≤ 35955 then
-(if n = 35955 then 4 else 0) else
-(if n ≤ 36075 then
-(if n = 36075 then 4 else 0) else
-(if n = 36135 then 3 else 0)))))) else
-(if n ≤ 38493 then
-(if n ≤ 37107 then
-(if n ≤ 36729 then
-(if n ≤ 36465 then
-(if n = 36465 then 4 else 0) else
-(if n = 36729 then 3 else 0)) else
-(if n ≤ 36765 then
-(if n = 36765 then 4 else 0) else
-(if n ≤ 36975 then
-(if n = 36975 then 4 else 0) else
-(if n = 37107 then 4 else 0)))) else
-(if n ≤ 37791 then
-(if n ≤ 37275 then
-(if n = 37275 then 3 else 0) else
-(if n ≤ 37323 then
-(if n = 37323 then 4 else 0) else
-(if n = 37791 then 4 else 0))) else
-(if n ≤ 38295 then
-(if n = 38295 then 4 else 0) else
-(if n ≤ 38325 then
-(if n = 38325 then 3 else 0) else
-(if n = 38493 then 4 else 0))))) else
-(if n ≤ 39525 then
-(if n ≤ 38955 then
-(if n ≤ 38709 then
-(if n = 38709 then 4 else 0) else
-(if n ≤ 38775 then
-(if n = 38775 then 3 else 0) else
-(if n = 38955 then 4 else 0))) else
-(if n ≤ 39105 then
-(if n = 39105 then 3 else 0) else
-(if n ≤ 39195 then
-(if n = 39195 then 3 else 0) else
-(if n = 39525 then 4 else 0)))) else
-(if n ≤ 39897 then
-(if n ≤ 39627 then
-(if n = 39627 then 4 else 0) else
-(if n ≤ 39825 then
-(if n = 39825 then 2 else 0) else
-(if n = 39897 then 4 else 0))) else
-(if n ≤ 39975 then
-(if n = 39975 then 4 else 0) else
-(if n ≤ 40005 then
-(if n = 40005 then 3 else 0) else
-(if n = 40185 then 4 else 0))))))))) else
-(if n ≤ 56385 then
-(if n ≤ 48807 then
-(if n ≤ 43911 then
-(if n ≤ 41535 then
-(if n ≤ 41013 then
-(if n ≤ 40545 then
-(if n ≤ 40455 then
-(if n = 40455 then 4 else 0) else
-(if n = 40545 then 4 else 0)) else
-(if n ≤ 40755 then
-(if n = 40755 then 4 else 0) else
-(if n ≤ 40887 then
-(if n = 40887 then 4 else 0) else
-(if n = 41013 then 3 else 0)))) else
-(if n ≤ 41265 then
-(if n ≤ 41085 then
-(if n = 41085 then 3 else 0) else
-(if n ≤ 41175 then
-(if n = 41175 then 2 else 0) else
-(if n = 41265 then 3 else 0))) else
-(if n ≤ 41325 then
-(if n = 41325 then 4 else 0) else
-(if n ≤ 41475 then
-(if n = 41475 then 3 else 0) else
-(if n = 41535 then 3 else 0))))) else
-(if n ≤ 43155 then
-(if n ≤ 42021 then
-(if n ≤ 41925 then
-(if n = 41925 then 4 else 0) else
-(if n = 42021 then 4 else 0)) else
-(if n ≤ 42435 then
-(if n = 42435 then 4 else 0) else
-(if n ≤ 42705 then
-(if n = 42705 then 3 else 0) else
-(if n = 43155 then 3 else 0)))) else
-(if n ≤ 43575 then
-(if n ≤ 43263 then
-(if n = 43263 then 4 else 0) else
-(if n ≤ 43365 then
-(if n = 43365 then 4 else 0) else
-(if n = 43575 then 3 else 0))) else
-(if n ≤ 43725 then
-(if n = 43725 then 3 else 0) else
-(if n ≤ 43785 then
-(if n = 43785 then 3 else 0) else
-(if n = 43911 then 4 else 0)))))) else
-(if n ≤ 45825 then
-(if n ≤ 44835 then
-(if n ≤ 44175 then
-(if n ≤ 44055 then
-(if n = 44055 then 3 else 0) else
-(if n = 44175 then 4 else 0)) else
-(if n ≤ 44289 then
-(if n = 44289 then 4 else 0) else
-(if n ≤ 44505 then
-(if n = 44505 then 4 else 0) else
-(if n = 44835 then 4 else 0)))) else
-(if n ≤ 45225 then
-(if n ≤ 44919 then
-(if n = 44919 then 4 else 0) else
-(if n ≤ 45135 then
-(if n = 45135 then 4 else 0) else
-(if n = 45225 then 2 else 0))) else
-(if n ≤ 45315 then
-(if n = 45315 then 4 else 0) else
-(if n ≤ 45747 then
-(if n = 45747 then 4 else 0) else
-(if n = 45825 then 4 else 0))))) else
-(if n ≤ 47565 then
-(if n ≤ 46725 then
-(if n ≤ 46215 then
-(if n = 46215 then 3 else 0) else
-(if n ≤ 46665 then
-(if n = 46665 then 4 else 0) else
-(if n = 46725 then 3 else 0))) else
-(if n ≤ 46935 then
-(if n = 46935 then 3 else 0) else
-(if n ≤ 47175 then
-(if n = 47175 then 4 else 0) else
-(if n = 47565 then 3 else 0)))) else
-(if n ≤ 48555 then
-(if n ≤ 47925 then
-(if n = 47925 then 2 else 0) else
-(if n ≤ 48015 then
-(if n = 48015 then 3 else 0) else
-(if n = 48555 then 3 else 0))) else
-(if n ≤ 48645 then
-(if n = 48645 then 4 else 0) else
-(if n ≤ 48675 then
-(if n = 48675 then 3 else 0) else
-(if n = 48807 then 4 else 0))))))) else
-(if n ≤ 52185 then
-(if n ≤ 50925 then
-(if n ≤ 49455 then
-(if n ≤ 49077 then
-(if n ≤ 48951 then
-(if n = 48951 then 3 else 0) else
-(if n = 49077 then 4 else 0)) else
-(if n ≤ 49245 then
-(if n = 49245 then 4 else 0) else
-(if n ≤ 49275 then
-(if n = 49275 then 2 else 0) else
-(if n = 49455 then 4 else 0)))) else
-(if n ≤ 50325 then
-(if n ≤ 49995 then
-(if n = 49995 then 3 else 0) else
-(if n ≤ 50025 then
-(if n = 50025 then 4 else 0) else
-(if n = 50325 then 3 else 0))) else
-(if n ≤ 50337 then
-(if n = 50337 then 4 else 0) else
-(if n ≤ 50445 then
-(if n = 50445 then 3 else 0) else
-(if n = 50925 then 3 else 0))))) else
-(if n ≤ 51345 then
-(if n ≤ 51051 then
-(if n ≤ 50985 then
-(if n = 50985 then 3 else 0) else
-(if n = 51051 then 5 else 0)) else
-(if n ≤ 51129 then
-(if n = 51129 then 4 else 0) else
-(if n ≤ 51255 then
-(if n = 51255 then 4 else 0) else
-(if n = 51345 then 4 else 0)))) else
-(if n ≤ 51675 then
-(if n ≤ 51471 then
-(if n = 51471 then 4 else 0) else
-(if n ≤ 51615 then
-(if n = 51615 then 4 else 0) else
-(if n = 51675 then 4 else 0))) else
-(if n ≤ 52065 then
-(if n = 52065 then 3 else 0) else
-(if n ≤ 52155 then
-(if n = 52155 then 3 else 0) else
-(if n = 52185 then 4 else 0)))))) else
-(if n ≤ 54075 then
-(if n ≤ 53025 then
-(if n ≤ 52605 then
-(if n ≤ 52275 then
-(if n = 52275 then 4 else 0) else
-(if n = 52605 then 4 else 0)) else
-(if n ≤ 52725 then
-(if n = 52725 then 4 else 0) else
-(if n ≤ 52965 then
-(if n = 52965 then 3 else 0) else
-(if n = 53025 then 3 else 0)))) else
-(if n ≤ 53613 then
-(if n ≤ 53295 then
-(if n = 53295 then 4 else 0) else
-(if n ≤ 53325 then
-(if n = 53325 then 2 else 0) else
-(if n = 53613 then 4 else 0))) else
-(if n ≤ 53655 then
-(if n = 53655 then 4 else 0) else
-(if n ≤ 53955 then
-(if n = 53955 then 3 else 0) else
-(if n = 54075 then 3 else 0))))) else
-(if n ≤ 55275 then
-(if n ≤ 54549 then
-(if n ≤ 54315 then
-(if n = 54315 then 4 else 0) else
-(if n ≤ 54495 then
-(if n = 54495 then 4 else 0) else
-(if n = 54549 then 4 else 0))) else
-(if n ≤ 54825 then
-(if n = 54825 then 4 else 0) else
-(if n ≤ 54855 then
-(if n = 54855 then 4 else 0) else
-(if n = 55275 then 3 else 0)))) else
-(if n ≤ 56025 then
-(if n ≤ 55335 then
-(if n = 55335 then 4 else 0) else
-(if n ≤ 55935 then
-(if n = 55935 then 3 else 0) else
-(if n = 56025 then 2 else 0))) else
-(if n ≤ 56115 then
-(if n = 56115 then 4 else 0) else
-(if n ≤ 56175 then
-(if n = 56175 then 3 else 0) else
-(if n = 56385 then 4 else 0)))))))) else
-(if n ≤ 86025 then
-(if n ≤ 66465 then
-(if n ≤ 60165 then
-(if n ≤ 57285 then
-(if n ≤ 57015 then
-(if n ≤ 56745 then
-(if n = 56745 then 3 else 0) else
-(if n = 57015 then 4 else 0)) else
-(if n ≤ 57057 then
-(if n = 57057 then 5 else 0) else
-(if n ≤ 57225 then
-(if n = 57225 then 3 else 0) else
-(if n = 57285 then 3 else 0)))) else
-(if n ≤ 59325 then
-(if n ≤ 58065 then
-(if n = 58065 then 4 else 0) else
-(if n ≤ 58425 then
-(if n = 58425 then 4 else 0) else
-(if n = 59325 then 3 else 0))) else
-(if n ≤ 59409 then
-(if n = 59409 then 4 else 0) else
-(if n ≤ 59985 then
-(if n = 59985 then 4 else 0) else
-(if n = 60165 then 4 else 0))))) else
-(if n ≤ 62307 then
-(if n ≤ 61005 then
-(if n ≤ 60795 then
-(if n = 60795 then 4 else 0) else
-(if n = 61005 then 4 else 0)) else
-(if n ≤ 61065 then
-(if n = 61065 then 4 else 0) else
-(if n ≤ 62055 then
-(if n = 62055 then 4 else 0) else
-(if n = 62307 then 4 else 0)))) else
-(if n ≤ 63825 then
-(if n ≤ 62685 then
-(if n = 62685 then 4 else 0) else
-(if n ≤ 62985 then
-(if n = 62985 then 5 else 0) else
-(if n = 63825 then 4 else 0))) else
-(if n ≤ 65565 then
-(if n = 65565 then 4 else 0) else
-(if n ≤ 66045 then
-(if n = 66045 then 4 else 0) else
-(if n = 66465 then 4 else 0)))))) else
-(if n ≤ 75285 then
-(if n ≤ 71505 then
-(if n ≤ 69069 then
-(if n ≤ 66861 then
-(if n = 66861 then 4 else 0) else
-(if n = 69069 then 5 else 0)) else
-(if n ≤ 69165 then
-(if n = 69165 then 4 else 0) else
-(if n ≤ 70245 then
-(if n = 70245 then 4 else 0) else
-(if n = 71505 then 4 else 0)))) else
-(if n ≤ 73395 then
-(if n ≤ 72135 then
-(if n = 72135 then 4 else 0) else
-(if n ≤ 73185 then
-(if n = 73185 then 4 else 0) else
-(if n = 73395 then 4 else 0))) else
-(if n ≤ 74613 then
-(if n = 74613 then 5 else 0) else
-(if n ≤ 74907 then
-(if n = 74907 then 4 else 0) else
-(if n = 75285 then 4 else 0))))) else
-(if n ≤ 80955 then
-(if n ≤ 76755 then
-(if n ≤ 75915 then
-(if n = 75915 then 4 else 0) else
-(if n ≤ 76245 then
-(if n = 76245 then 5 else 0) else
-(if n = 76755 then 4 else 0))) else
-(if n ≤ 79065 then
-(if n = 79065 then 4 else 0) else
-(if n ≤ 80475 then
-(if n = 80475 then 4 else 0) else
-(if n = 80955 then 4 else 0)))) else
-(if n ≤ 84735 then
-(if n ≤ 82845 then
-(if n = 82845 then 4 else 0) else
-(if n ≤ 83895 then
-(if n = 83895 then 4 else 0) else
-(if n = 84735 then 4 else 0))) else
-(if n ≤ 85215 then
-(if n = 85215 then 4 else 0) else
-(if n ≤ 85365 then
-(if n = 85365 then 4 else 0) else
-(if n = 86025 then 4 else 0))))))) else
-(if n ≤ 114855 then
-(if n ≤ 96915 then
-(if n ≤ 91455 then
-(if n ≤ 87255 then
-(if n ≤ 87087 then
-(if n = 87087 then 5 else 0) else
-(if n = 87255 then 4 else 0)) else
-(if n ≤ 88515 then
-(if n = 88515 then 4 else 0) else
-(if n ≤ 89145 then
-(if n = 89145 then 4 else 0) else
-(if n = 91455 then 4 else 0)))) else
-(if n ≤ 94605 then
-(if n ≤ 92295 then
-(if n = 92295 then 4 else 0) else
-(if n ≤ 93093 then
-(if n = 93093 then 4 else 0) else
-(if n = 94605 then 4 else 0))) else
-(if n ≤ 96135 then
-(if n = 96135 then 4 else 0) else
-(if n ≤ 96705 then
-(if n = 96705 then 4 else 0) else
-(if n = 96915 then 4 else 0))))) else
-(if n ≤ 107835 then
-(if n ≤ 102765 then
-(if n ≤ 99645 then
-(if n = 99645 then 4 else 0) else
-(if n = 102765 then 4 else 0)) else
-(if n ≤ 105315 then
-(if n = 105315 then 4 else 0) else
-(if n ≤ 107445 then
-(if n = 107445 then 5 else 0) else
-(if n = 107835 then 4 else 0)))) else
-(if n ≤ 111435 then
-(if n ≤ 108885 then
-(if n = 108885 then 4 else 0) else
-(if n ≤ 111111 then
-(if n = 111111 then 4 else 0) else
-(if n = 111435 then 5 else 0))) else
-(if n ≤ 111969 then
-(if n = 111969 then 4 else 0) else
-(if n ≤ 113295 then
-(if n = 113295 then 4 else 0) else
-(if n = 114855 then 5 else 0)))))) else
-(if n ≤ 137085 then
-(if n ≤ 123123 then
-(if n ≤ 119691 then
-(if n ≤ 119595 then
-(if n = 119595 then 4 else 0) else
-(if n = 119691 then 4 else 0)) else
-(if n ≤ 121485 then
-(if n = 121485 then 4 else 0) else
-(if n ≤ 122655 then
-(if n = 122655 then 4 else 0) else
-(if n = 123123 then 4 else 0)))) else
-(if n ≤ 130305 then
-(if n ≤ 126735 then
-(if n = 126735 then 4 else 0) else
-(if n ≤ 129129 then
-(if n = 129129 then 4 else 0) else
-(if n = 130305 then 4 else 0))) else
-(if n ≤ 132405 then
-(if n = 132405 then 4 else 0) else
-(if n ≤ 135915 then
-(if n = 135915 then 4 else 0) else
-(if n = 137085 then 4 else 0))))) else
-(if n ≤ 141141 then
-(if n ≤ 140505 then
-(if n ≤ 137865 then
-(if n = 137865 then 4 else 0) else
-(if n ≤ 138567 then
-(if n = 138567 then 5 else 0) else
-(if n = 140505 then 5 else 0))) else
-(if n ≤ 140595 then
-(if n = 140595 then 4 else 0) else
-(if n ≤ 141015 then
-(if n = 141015 then 4 else 0) else
-(if n = 141141 then 4 else 0)))) else
-(if n ≤ 146055 then
-(if n ≤ 142545 then
-(if n = 142545 then 4 else 0) else
-(if n ≤ 142857 then
-(if n = 142857 then 4 else 0) else
-(if n = 146055 then 4 else 0))) else
-(if n ≤ 146421 then
-(if n = 146421 then 4 else 0) else
-(if n ≤ 148155 then
-(if n = 148155 then 4 else 0) else
-(if n = 148785 then 4 else 0)))))))))) else
-(if n ≤ 415065 then
-(if n ≤ 244545 then
-(if n ≤ 196707 then
-(if n ≤ 174933 then
-(if n ≤ 163647 then
-(if n ≤ 156009 then
-(if n ≤ 151905 then
-(if n ≤ 150195 then
-(if n = 150195 then 5 else 0) else
-(if n = 151905 then 5 else 0)) else
-(if n ≤ 154245 then
-(if n = 154245 then 4 else 0) else
-(if n ≤ 155805 then
-(if n = 155805 then 4 else 0) else
-(if n = 156009 then 5 else 0)))) else
-(if n ≤ 158865 then
-(if n ≤ 156519 then
-(if n = 156519 then 4 else 0) else
-(if n ≤ 158301 then
-(if n = 158301 then 4 else 0) else
-(if n = 158865 then 4 else 0))) else
-(if n ≤ 159285 then
-(if n = 159285 then 5 else 0) else
-(if n ≤ 159315 then
-(if n = 159315 then 5 else 0) else
-(if n = 163647 then 4 else 0))))) else
-(if n ≤ 168075 then
-(if n ≤ 166023 then
-(if n ≤ 164703 then
-(if n = 164703 then 5 else 0) else
-(if n = 166023 then 4 else 0)) else
-(if n ≤ 167055 then
-(if n = 167055 then 5 else 0) else
-(if n ≤ 167739 then
-(if n = 167739 then 5 else 0) else
-(if n = 168075 then 2 else 0)))) else
-(if n ≤ 173145 then
-(if n ≤ 170085 then
-(if n = 170085 then 5 else 0) else
-(if n ≤ 173043 then
-(if n = 173043 then 4 else 0) else
-(if n = 173145 then 4 else 0))) else
-(if n ≤ 173355 then
-(if n = 173355 then 4 else 0) else
-(if n ≤ 174135 then
-(if n = 174135 then 4 else 0) else
-(if n = 174933 then 4 else 0)))))) else
-(if n ≤ 186813 then
-(if n ≤ 180285 then
-(if n ≤ 178815 then
-(if n ≤ 175695 then
-(if n = 175695 then 4 else 0) else
-(if n = 178815 then 4 else 0)) else
-(if n ≤ 179265 then
-(if n = 179265 then 5 else 0) else
-(if n ≤ 180225 then
-(if n = 180225 then 2 else 0) else
-(if n = 180285 then 4 else 0)))) else
-(if n ≤ 182595 then
-(if n ≤ 181467 then
-(if n = 181467 then 4 else 0) else
-(if n ≤ 182091 then
-(if n = 182091 then 5 else 0) else
-(if n = 182595 then 5 else 0))) else
-(if n ≤ 183855 then
-(if n = 183855 then 4 else 0) else
-(if n ≤ 184977 then
-(if n = 184977 then 4 else 0) else
-(if n = 186813 then 4 else 0))))) else
-(if n ≤ 193401 then
-(if n ≤ 189735 then
-(if n ≤ 187005 then
-(if n = 187005 then 4 else 0) else
-(if n ≤ 187473 then
-(if n = 187473 then 5 else 0) else
-(if n = 189735 then 4 else 0))) else
-(if n ≤ 190095 then
-(if n = 190095 then 5 else 0) else
-(if n ≤ 190995 then
-(if n = 190995 then 4 else 0) else
-(if n = 193401 then 4 else 0)))) else
-(if n ≤ 195585 then
-(if n ≤ 194565 then
-(if n = 194565 then 4 else 0) else
-(if n ≤ 194649 then
-(if n = 194649 then 5 else 0) else
-(if n = 195585 then 4 else 0))) else
-(if n ≤ 196365 then
-(if n = 196365 then 4 else 0) else
-(if n ≤ 196425 then
-(if n = 196425 then 2 else 0) else
-(if n = 196707 then 5 else 0))))))) else
-(if n ≤ 217005 then
-(if n ≤ 206739 then
-(if n ≤ 203205 then
-(if n ≤ 198645 then
-(if n ≤ 198099 then
-(if n = 198099 then 4 else 0) else
-(if n = 198645 then 5 else 0)) else
-(if n ≤ 201705 then
-(if n = 201705 then 4 else 0) else
-(if n ≤ 202215 then
-(if n = 202215 then 4 else 0) else
-(if n = 203205 then 5 else 0)))) else
-(if n ≤ 204795 then
-(if n ≤ 203385 then
-(if n = 203385 then 4 else 0) else
-(if n ≤ 204525 then
-(if n = 204525 then 2 else 0) else
-(if n = 204795 then 4 else 0))) else
-(if n ≤ 205905 then
-(if n = 205905 then 5 else 0) else
-(if n ≤ 206115 then
-(if n = 206115 then 4 else 0) else
-(if n = 206739 then 4 else 0))))) else
-(if n ≤ 208791 then
-(if n ≤ 207669 then
-(if n ≤ 207009 then
-(if n = 207009 then 4 else 0) else
-(if n = 207669 then 5 else 0)) else
-(if n ≤ 208335 then
-(if n = 208335 then 5 else 0) else
-(if n ≤ 208575 then
-(if n = 208575 then 2 else 0) else
-(if n = 208791 then 4 else 0)))) else
-(if n ≤ 214305 then
-(if n ≤ 210273 then
-(if n = 210273 then 5 else 0) else
-(if n ≤ 211761 then
-(if n = 211761 then 4 else 0) else
-(if n = 214305 then 4 else 0))) else
-(if n ≤ 214785 then
-(if n = 214785 then 4 else 0) else
-(if n ≤ 216783 then
-(if n = 216783 then 4 else 0) else
-(if n = 217005 then 5 else 0)))))) else
-(if n ≤ 232323 then
-(if n ≤ 223665 then
-(if n ≤ 218595 then
-(if n ≤ 217833 then
-(if n = 217833 then 5 else 0) else
-(if n = 218595 then 4 else 0)) else
-(if n ≤ 220779 then
-(if n = 220779 then 4 else 0) else
-(if n ≤ 222495 then
-(if n = 222495 then 4 else 0) else
-(if n = 223665 then 5 else 0)))) else
-(if n ≤ 228459 then
-(if n ≤ 226695 then
-(if n = 226695 then 4 else 0) else
-(if n ≤ 227955 then
-(if n = 227955 then 4 else 0) else
-(if n = 228459 then 5 else 0))) else
-(if n ≤ 229215 then
-(if n = 229215 then 5 else 0) else
-(if n ≤ 229245 then
-(if n = 229245 then 5 else 0) else
-(if n = 232323 then 5 else 0))))) else
-(if n ≤ 238005 then
-(if n ≤ 234765 then
-(if n ≤ 233835 then
-(if n = 233835 then 4 else 0) else
-(if n ≤ 234117 then
-(if n = 234117 then 4 else 0) else
-(if n = 234765 then 4 else 0))) else
-(if n ≤ 236145 then
-(if n = 236145 then 4 else 0) else
-(if n ≤ 236985 then
-(if n = 236985 then 5 else 0) else
-(if n = 238005 then 4 else 0)))) else
-(if n ≤ 240465 then
-(if n ≤ 238119 then
-(if n = 238119 then 5 else 0) else
-(if n ≤ 240219 then
-(if n = 240219 then 4 else 0) else
-(if n = 240465 then 5 else 0))) else
-(if n ≤ 242535 then
-(if n = 242535 then 5 else 0) else
-(if n ≤ 244335 then
-(if n = 244335 then 4 else 0) else
-(if n = 244545 then 4 else 0)))))))) else
-(if n ≤ 308805 then
-(if n ≤ 267003 then
-(if n ≤ 256215 then
-(if n ≤ 248115 then
-(if n ≤ 247065 then
-(if n ≤ 245427 then
-(if n = 245427 then 5 else 0) else
-(if n = 247065 then 4 else 0)) else
-(if n ≤ 247845 then
-(if n = 247845 then 5 else 0) else
-(if n ≤ 247863 then
-(if n = 247863 then 5 else 0) else
-(if n = 248115 then 4 else 0)))) else
-(if n ≤ 251937 then
-(if n ≤ 250263 then
-(if n = 250263 then 4 else 0) else
-(if n ≤ 250305 then
-(if n = 250305 then 5 else 0) else
-(if n = 251937 then 4 else 0))) else
-(if n ≤ 252747 then
-(if n = 252747 then 4 else 0) else
-(if n ≤ 252909 then
-(if n = 252909 then 4 else 0) else
-(if n = 256215 then 5 else 0))))) else
-(if n ≤ 262515 then
-(if n ≤ 260145 then
-(if n ≤ 259935 then
-(if n = 259935 then 5 else 0) else
-(if n = 260145 then 4 else 0)) else
-(if n ≤ 260295 then
-(if n = 260295 then 5 else 0) else
-(if n ≤ 260715 then
-(if n = 260715 then 4 else 0) else
-(if n = 262515 then 5 else 0)))) else
-(if n ≤ 264957 then
-(if n ≤ 263445 then
-(if n = 263445 then 4 else 0) else
-(if n ≤ 264735 then
-(if n = 264735 then 4 else 0) else
-(if n = 264957 then 5 else 0))) else
-(if n ≤ 265965 then
-(if n = 265965 then 4 else 0) else
-(if n ≤ 266133 then
-(if n = 266133 then 5 else 0) else
-(if n = 267003 then 4 else 0)))))) else
-(if n ≤ 286935 then
-(if n ≤ 273615 then
-(if n ≤ 269535 then
-(if n ≤ 268905 then
-(if n = 268905 then 4 else 0) else
-(if n = 269535 then 4 else 0)) else
-(if n ≤ 271635 then
-(if n = 271635 then 4 else 0) else
-(if n ≤ 272835 then
-(if n = 272835 then 4 else 0) else
-(if n = 273615 then 5 else 0)))) else
-(if n ≤ 280245 then
-(if n ≤ 275373 then
-(if n = 275373 then 4 else 0) else
-(if n ≤ 275835 then
-(if n = 275835 then 5 else 0) else
-(if n = 280245 then 4 else 0))) else
-(if n ≤ 283605 then
-(if n = 283605 then 5 else 0) else
-(if n ≤ 286713 then
-(if n = 286713 then 4 else 0) else
-(if n = 286935 then 5 else 0))))) else
-(if n ≤ 300699 then
-(if n ≤ 290955 then
-(if n ≤ 288015 then
-(if n = 288015 then 4 else 0) else
-(if n ≤ 290895 then
-(if n = 290895 then 5 else 0) else
-(if n = 290955 then 4 else 0))) else
-(if n ≤ 294705 then
-(if n = 294705 then 4 else 0) else
-(if n ≤ 298095 then
-(if n = 298095 then 4 else 0) else
-(if n = 300699 then 4 else 0)))) else
-(if n ≤ 306153 then
-(if n ≤ 304395 then
-(if n = 304395 then 4 else 0) else
-(if n ≤ 304695 then
-(if n = 304695 then 4 else 0) else
-(if n = 306153 then 4 else 0))) else
-(if n ≤ 306915 then
-(if n = 306915 then 5 else 0) else
-(if n ≤ 307665 then
-(if n = 307665 then 4 else 0) else
-(if n = 308805 then 4 else 0))))))) else
-(if n ≤ 342615 then
-(if n ≤ 328335 then
-(if n ≤ 319515 then
-(if n ≤ 312585 then
-(if n ≤ 309855 then
-(if n = 309855 then 4 else 0) else
-(if n = 312585 then 4 else 0)) else
-(if n ≤ 317955 then
-(if n = 317955 then 5 else 0) else
-(if n ≤ 318045 then
-(if n = 318045 then 4 else 0) else
-(if n = 319515 then 4 else 0)))) else
-(if n ≤ 323085 then
-(if n ≤ 322371 then
-(if n = 322371 then 4 else 0) else
-(if n ≤ 322455 then
-(if n = 322455 then 5 else 0) else
-(if n = 323085 then 4 else 0))) else
-(if n ≤ 326235 then
-(if n = 326235 then 4 else 0) else
-(if n ≤ 326565 then
-(if n = 326565 then 4 else 0) else
-(if n = 328335 then 5 else 0))))) else
-(if n ≤ 334665 then
-(if n ≤ 328965 then
-(if n ≤ 328671 then
-(if n = 328671 then 4 else 0) else
-(if n = 328965 then 4 else 0)) else
-(if n ≤ 333207 then
-(if n = 333207 then 4 else 0) else
-(if n ≤ 333375 then
-(if n = 333375 then 3 else 0) else
-(if n = 334665 then 4 else 0)))) else
-(if n ≤ 339465 then
-(if n ≤ 336285 then
-(if n = 336285 then 4 else 0) else
-(if n ≤ 337635 then
-(if n = 337635 then 4 else 0) else
-(if n = 339465 then 5 else 0))) else
-(if n ≤ 340935 then
-(if n = 340935 then 4 else 0) else
-(if n ≤ 342495 then
-(if n = 342495 then 4 else 0) else
-(if n = 342615 then 4 else 0)))))) else
-(if n ≤ 374355 then
-(if n ≤ 364203 then
-(if n ≤ 354105 then
-(if n ≤ 350805 then
-(if n = 350805 then 4 else 0) else
-(if n = 354105 then 4 else 0)) else
-(if n ≤ 354645 then
-(if n = 354645 then 4 else 0) else
-(if n ≤ 358995 then
-(if n = 358995 then 4 else 0) else
-(if n = 364203 then 4 else 0)))) else
-(if n ≤ 369915 then
-(if n ≤ 364635 then
-(if n = 364635 then 4 else 0) else
-(if n ≤ 367185 then
-(if n = 367185 then 4 else 0) else
-(if n = 369915 then 4 else 0))) else
-(if n ≤ 370845 then
-(if n = 370845 then 4 else 0) else
-(if n ≤ 372855 then
-(if n = 372855 then 5 else 0) else
-(if n = 374355 then 4 else 0))))) else
-(if n ≤ 387045 then
-(if n ≤ 381969 then
-(if n ≤ 377895 then
-(if n = 377895 then 5 else 0) else
-(if n ≤ 378105 then
-(if n = 378105 then 4 else 0) else
-(if n = 381969 then 4 else 0))) else
-(if n ≤ 383565 then
-(if n = 383565 then 4 else 0) else
-(if n ≤ 386295 then
-(if n = 386295 then 4 else 0) else
-(if n = 387045 then 4 else 0)))) else
-(if n ≤ 395115 then
-(if n ≤ 388935 then
-(if n = 388935 then 4 else 0) else
-(if n ≤ 392985 then
-(if n = 392985 then 4 else 0) else
-(if n = 395115 then 4 else 0))) else
-(if n ≤ 399945 then
-(if n = 399945 then 4 else 0) else
-(if n ≤ 412155 then
-(if n = 412155 then 4 else 0) else
-(if n = 415065 then 5 else 0))))))))) else
-(if n ≤ 934395 then
-(if n ≤ 624855 then
-(if n ≤ 486255 then
-(if n ≤ 451815 then
-(if n ≤ 427245 then
-(if n ≤ 422145 then
-(if n ≤ 419055 then
-(if n = 419055 then 4 else 0) else
-(if n = 422145 then 4 else 0)) else
-(if n ≤ 424515 then
-(if n = 424515 then 4 else 0) else
-(if n ≤ 425115 then
-(if n = 425115 then 4 else 0) else
-(if n = 427245 then 4 else 0)))) else
-(if n ≤ 439845 then
-(if n ≤ 432705 then
-(if n = 432705 then 4 else 0) else
-(if n ≤ 436455 then
-(if n = 436455 then 4 else 0) else
-(if n = 439845 then 4 else 0))) else
-(if n ≤ 449295 then
-(if n = 449295 then 4 else 0) else
-(if n ≤ 450495 then
-(if n = 450495 then 4 else 0) else
-(if n = 451815 then 4 else 0))))) else
-(if n ≤ 473655 then
-(if n ≤ 460005 then
-(if n ≤ 458535 then
-(if n = 458535 then 4 else 0) else
-(if n = 460005 then 4 else 0)) else
-(if n ≤ 463155 then
-(if n = 463155 then 4 else 0) else
-(if n ≤ 472395 then
-(if n = 472395 then 4 else 0) else
-(if n = 473655 then 4 else 0)))) else
-(if n ≤ 481845 then
-(if n ≤ 476385 then
-(if n = 476385 then 4 else 0) else
-(if n ≤ 479385 then
-(if n = 479385 then 4 else 0) else
-(if n = 481845 then 4 else 0))) else
-(if n ≤ 483945 then
-(if n = 483945 then 4 else 0) else
-(if n ≤ 485865 then
-(if n = 485865 then 4 else 0) else
-(if n = 486255 then 4 else 0)))))) else
-(if n ≤ 533655 then
-(if n ≤ 507045 then
-(if n ≤ 497805 then
-(if n ≤ 490035 then
-(if n = 490035 then 4 else 0) else
-(if n = 497805 then 4 else 0)) else
-(if n ≤ 500115 then
-(if n = 500115 then 4 else 0) else
-(if n ≤ 500955 then
-(if n = 500955 then 4 else 0) else
-(if n = 507045 then 4 else 0)))) else
-(if n ≤ 518595 then
-(if n ≤ 509145 then
-(if n = 509145 then 4 else 0) else
-(if n ≤ 511665 then
-(if n = 511665 then 4 else 0) else
-(if n = 518595 then 4 else 0))) else
-(if n ≤ 527835 then
-(if n = 527835 then 4 else 0) else
-(if n ≤ 532455 then
-(if n = 532455 then 4 else 0) else
-(if n = 533655 then 4 else 0))))) else
-(if n ≤ 567105 then
-(if n ≤ 551745 then
-(if n ≤ 534765 then
-(if n = 534765 then 4 else 0) else
-(if n ≤ 539385 then
-(if n = 539385 then 4 else 0) else
-(if n = 551745 then 4 else 0))) else
-(if n ≤ 553245 then
-(if n = 553245 then 4 else 0) else
-(if n ≤ 562485 then
-(if n = 562485 then 4 else 0) else
-(if n = 567105 then 4 else 0)))) else
-(if n ≤ 587895 then
-(if n ≤ 576345 then
-(if n = 576345 then 4 else 0) else
-(if n ≤ 580965 then
-(if n = 580965 then 4 else 0) else
-(if n = 587895 then 4 else 0))) else
-(if n ≤ 601755 then
-(if n = 601755 then 4 else 0) else
-(if n ≤ 604065 then
-(if n = 604065 then 4 else 0) else
-(if n = 624855 then 4 else 0))))))) else
-(if n ≤ 761145 then
-(if n ≤ 701085 then
-(if n ≤ 659505 then
-(if n ≤ 643335 then
-(if n ≤ 631785 then
-(if n = 631785 then 4 else 0) else
-(if n = 643335 then 4 else 0)) else
-(if n ≤ 650265 then
-(if n = 650265 then 4 else 0) else
-(if n ≤ 657195 then
-(if n = 657195 then 4 else 0) else
-(if n = 659505 then 4 else 0)))) else
-(if n ≤ 684915 then
-(if n ≤ 666435 then
-(if n = 666435 then 5 else 0) else
-(if n ≤ 677985 then
-(if n = 677985 then 5 else 0) else
-(if n = 684915 then 5 else 0))) else
-(if n ≤ 691845 then
-(if n = 691845 then 5 else 0) else
-(if n ≤ 694155 then
-(if n = 694155 then 5 else 0) else
-(if n = 701085 then 5 else 0))))) else
-(if n ≤ 727425 then
-(if n ≤ 708015 then
-(if n ≤ 703575 then
-(if n = 703575 then 4 else 0) else
-(if n = 708015 then 5 else 0)) else
-(if n ≤ 712635 then
-(if n = 712635 then 5 else 0) else
-(if n ≤ 714945 then
-(if n = 714945 then 5 else 0) else
-(if n = 727425 then 4 else 0)))) else
-(if n ≤ 742665 then
-(if n ≤ 728805 then
-(if n = 728805 then 5 else 0) else
-(if n ≤ 740355 then
-(if n = 740355 then 5 else 0) else
-(if n = 742665 then 5 else 0))) else
-(if n ≤ 747285 then
-(if n = 747285 then 5 else 0) else
-(if n ≤ 754215 then
-(if n = 754215 then 5 else 0) else
-(if n = 761145 then 5 else 0)))))) else
-(if n ≤ 846615 then
-(if n ≤ 798105 then
-(if n ≤ 777315 then
-(if n ≤ 763455 then
-(if n = 763455 then 5 else 0) else
-(if n = 777315 then 5 else 0)) else
-(if n ≤ 781935 then
-(if n = 781935 then 5 else 0) else
-(if n ≤ 788865 then
-(if n = 788865 then 5 else 0) else
-(if n = 798105 then 5 else 0)))) else
-(if n ≤ 818895 then
-(if n ≤ 798975 then
-(if n = 798975 then 4 else 0) else
-(if n ≤ 809655 then
-(if n = 809655 then 5 else 0) else
-(if n = 818895 then 5 else 0))) else
-(if n ≤ 830445 then
-(if n = 830445 then 5 else 0) else
-(if n ≤ 839685 then
-(if n = 839685 then 5 else 0) else
-(if n = 846615 then 5 else 0))))) else
-(if n ≤ 878955 then
-(if n ≤ 858165 then
-(if n ≤ 846675 then
-(if n = 846675 then 4 else 0) else
-(if n ≤ 853545 then
-(if n = 853545 then 5 else 0) else
-(if n = 858165 then 5 else 0))) else
-(if n ≤ 867405 then
-(if n = 867405 then 5 else 0) else
-(if n ≤ 874335 then
-(if n = 874335 then 5 else 0) else
-(if n = 878955 then 5 else 0)))) else
-(if n ≤ 892815 then
-(if n ≤ 880065 then
-(if n = 880065 then 3 else 0) else
-(if n ≤ 888195 then
-(if n = 888195 then 5 else 0) else
-(if n = 892815 then 5 else 0))) else
-(if n ≤ 908985 then
-(if n = 908985 then 5 else 0) else
-(if n ≤ 920535 then
-(if n = 920535 then 5 else 0) else
-(if n = 934395 then 5 else 0)))))))) else
-(if n ≤ 2764425 then
-(if n ≤ 1086855 then
-(if n ≤ 996765 then
-(if n ≤ 957495 then
-(if n ≤ 948255 then
-(if n ≤ 936705 then
-(if n = 936705 then 5 else 0) else
-(if n = 948255 then 5 else 0)) else
-(if n ≤ 950565 then
-(if n = 950565 then 5 else 0) else
-(if n ≤ 955185 then
-(if n = 955185 then 5 else 0) else
-(if n = 957495 then 5 else 0)))) else
-(if n ≤ 985215 then
-(if n ≤ 969045 then
-(if n = 969045 then 5 else 0) else
-(if n ≤ 969969 then
-(if n = 969969 then 6 else 0) else
-(if n = 985215 then 5 else 0))) else
-(if n ≤ 989835 then
-(if n = 989835 then 5 else 0) else
-(if n ≤ 992145 then
-(if n = 992145 then 5 else 0) else
-(if n = 996765 then 5 else 0))))) else
-(if n ≤ 1047585 then
-(if n ≤ 1017555 then
-(if n ≤ 1012935 then
-(if n = 1012935 then 5 else 0) else
-(if n = 1017555 then 5 else 0)) else
-(if n ≤ 1019865 then
-(if n = 1019865 then 5 else 0) else
-(if n ≤ 1024485 then
-(if n = 1024485 then 5 else 0) else
-(if n = 1047585 then 5 else 0)))) else
-(if n ≤ 1072995 then
-(if n ≤ 1052205 then
-(if n = 1052205 then 5 else 0) else
-(if n ≤ 1061445 then
-(if n = 1061445 then 5 else 0) else
-(if n = 1072995 then 5 else 0))) else
-(if n ≤ 1078539 then
-(if n = 1078539 then 4 else 0) else
-(if n ≤ 1082235 then
-(if n = 1082235 then 5 else 0) else
-(if n = 1086855 then 5 else 0)))))) else
-(if n ≤ 2192475 then
-(if n ≤ 1716099 then
-(if n ≤ 1100715 then
-(if n ≤ 1093785 then
-(if n = 1093785 then 5 else 0) else
-(if n = 1100715 then 5 else 0)) else
-(if n ≤ 1174173 then
-(if n = 1174173 then 6 else 0) else
-(if n ≤ 1312311 then
-(if n = 1312311 then 5 else 0) else
-(if n = 1716099 then 5 else 0)))) else
-(if n ≤ 2076255 then
-(if n ≤ 1978575 then
-(if n = 1978575 then 5 else 0) else
-(if n ≤ 1979685 then
-(if n = 1979685 then 5 else 0) else
-(if n = 2076255 then 5 else 0))) else
-(if n ≤ 2095569 then
-(if n = 2095569 then 5 else 0) else
-(if n ≤ 2164491 then
-(if n = 2164491 then 5 else 0) else
-(if n = 2192475 then 5 else 0))))) else
-(if n ≤ 2459385 then
-(if n ≤ 2300715 then
-(if n ≤ 2269395 then
-(if n = 2269395 then 5 else 0) else
-(if n ≤ 2299425 then
-(if n = 2299425 then 5 else 0) else
-(if n = 2300715 then 5 else 0))) else
-(if n ≤ 2322117 then
-(if n = 2322117 then 5 else 0) else
-(if n ≤ 2435391 then
-(if n = 2435391 then 5 else 0) else
-(if n = 2459385 then 5 else 0)))) else
-(if n ≤ 2559105 then
-(if n ≤ 2494725 then
-(if n = 2494725 then 5 else 0) else
-(if n ≤ 2514735 then
-(if n = 2514735 then 5 else 0) else
-(if n = 2559105 then 5 else 0))) else
-(if n ≤ 2661939 then
-(if n = 2661939 then 5 else 0) else
-(if n ≤ 2688165 then
-(if n = 2688165 then 5 else 0) else
-(if n = 2764425 then 5 else 0))))))) else
-(if n ≤ 6317157 then
-(if n ≤ 3250755 then
-(if n ≤ 2935395 then
-(if n ≤ 2835765 then
-(if n ≤ 2771559 then
-(if n = 2771559 then 5 else 0) else
-(if n = 2835765 then 5 else 0)) else
-(if n ≤ 2848815 then
-(if n = 2848815 then 5 else 0) else
-(if n ≤ 2906757 then
-(if n = 2906757 then 5 else 0) else
-(if n = 2935395 then 5 else 0)))) else
-(if n ≤ 3031335 then
-(if n ≤ 2945385 then
-(if n = 2945385 then 5 else 0) else
-(if n ≤ 2962701 then
-(if n = 2962701 then 5 else 0) else
-(if n = 3031335 then 5 else 0))) else
-(if n ≤ 3107223 then
-(if n = 3107223 then 5 else 0) else
-(if n ≤ 3208455 then
-(if n = 3208455 then 5 else 0) else
-(if n = 3250755 then 5 else 0))))) else
-(if n ≤ 3618765 then
-(if n ≤ 3364965 then
-(if n ≤ 3263805 then
-(if n = 3263805 then 5 else 0) else
-(if n = 3364965 then 5 else 0)) else
-(if n ≤ 3374505 then
-(if n = 3374505 then 5 else 0) else
-(if n ≤ 3618045 then
-(if n = 3618045 then 5 else 0) else
-(if n = 3618765 then 5 else 0)))) else
-(if n ≤ 4204755 then
-(if n ≤ 3794535 then
-(if n = 3794535 then 5 else 0) else
-(if n ≤ 4147515 then
-(if n = 4147515 then 5 else 0) else
-(if n = 4204755 then 5 else 0))) else
-(if n ≤ 4776387 then
-(if n = 4776387 then 6 else 0) else
-(if n ≤ 5700849 then
-(if n = 5700849 then 6 else 0) else
-(if n = 6317157 then 6 else 0)))))) else
-(if n ≤ 11475735 then
-(if n ≤ 7818045 then
-(if n ≤ 6727155 then
-(if n ≤ 6625311 then
-(if n = 6625311 then 6 else 0) else
-(if n = 6727155 then 6 else 0)) else
-(if n ≤ 7241619 then
-(if n = 7241619 then 6 else 0) else
-(if n ≤ 7454415 then
-(if n = 7454415 then 6 else 0) else
-(if n = 7818045 then 6 else 0)))) else
-(if n ≤ 8545305 then
-(if n ≤ 8059821 then
-(if n = 8059821 then 6 else 0) else
-(if n ≤ 8452983 then
-(if n = 8452983 then 6 else 0) else
-(if n = 8545305 then 6 else 0))) else
-(if n ≤ 9239307 then
-(if n = 9239307 then 6 else 0) else
-(if n ≤ 9418017 then
-(if n = 9418017 then 6 else 0) else
-(if n = 11475735 then 6 else 0))))) else
-(if n ≤ 20828205 then
-(if n ≤ 17307945 then
-(if n ≤ 11810337 then
-(if n = 11810337 then 6 else 0) else
-(if n ≤ 11991885 then
-(if n = 11991885 then 6 else 0) else
-(if n = 17307945 then 5 else 0))) else
-(if n ≤ 17894655 then
-(if n = 17894655 then 5 else 0) else
-(if n ≤ 19654785 then
-(if n = 19654785 then 5 else 0) else
-(if n = 20828205 then 5 else 0)))) else
-(if n ≤ 192564495 then
-(if n ≤ 21414915 then
-(if n = 21414915 then 5 else 0) else
-(if n ≤ 23175045 then
-(if n = 23175045 then 5 else 0) else
-(if n = 192564495 then 6 else 0))) else
-(if n ≤ 197623485 then
-(if n = 197623485 then 6 else 0) else
-(if n ≤ 211505265 then
-(if n = 211505265 then 6 else 0) else
-(if n = 13419753255 then 7 else 0)))))))))))
+  let left := Nat.shiftRight 0x3d000c4140000000600600c00028044c0000020500303dc0800000000400002d000000000020600000000003002100000007a000040000006001a80000c0000008082103240100a0000022c000100000000000438000000940002000004000940a00ac0c00024100800000003000004000804e000000040000000009e00c0006a00040001e000020c0100140000009800000400000000005e00000948800000205b10000000028800140000060000000000a008000a8000000900345140020000100000a80000140000000000140004140000000006000004000000005f1800000020e1000000200000040018dc0000008440041c00000004301330000001c400014000000003004001d1080800048000000201430000100002000001270a0045004000067800000000004000000400010ce0003000000724100000140380800600200100e20a00a00000000080000100000000000e00800880100800000008200028000407800003a000000036031400c0000118001006000004000040800d001000004000c611800b000b0e0040000062108000020d00280f410004002804080060000098014000003000161d008004000000100000005000000a20000000004010038000002000000c000000280001030e400300014000000000010014002010030000000002cc00a001070000008c0000004020204100000200018100000000800100030a00000000140000a00800040000180000000600030004028600000140705045000060024600800408000004021010107000025000000000000014200000004000000000022000000120040000200140078000000140000000080a000001000038000009406000007288200019000000000c40010101000c0000000801000000bc6000804000100000000a00000000038180140140002a010200080070024000001c00000046000000000000000008000181280000030000000000000080008200008200000000020000008c40c0000040038000004000a00020000000c00000000b40000000028040000000a0012880002810000800400002100000000034000000000010000000504002000400003000b0008000000040288000001392280001c0100000000000100100000000640120000000800000000800003002000020200000a000006001c000010480002010000d0000000000180000280000000000c0a38084805100000000720000000000004104000000003100000000000020028600004800000c010006270185400000000006100000000000080200100060060000281801000006000180001200000000180000000000000000000280c4000c00100800000020005000001008000021000300000000004a000200000000000420400000200800000041600c0000005030000020000000000100000000000600000020000007800060000000000020004008100600000101000004c00000000020000ec0080000000000000000001a00000c03000020040005406018000000000085000004000000000000000002000005000800000005020800180038003800000000e0002c0000000e00008380000006010200000050201c00c0020000800000002000000800800000000000000000000600000000000000000340000018000028000000100005000104000a00000000000000000100000000a00000000020000000000000800000000a07000000b40225000000110000000200000000200000000038000010000028008600000000000000000000000000000000000020000000000008000020000020000000008000000000c0014b000080600000000000000000000008000000000000000000000
+    (Nat.mul 3 (Nat.mod n 3557))
+  let right := Nat.shiftRight 0x8310188200380100c082d14011480002080002000000020546000000502894014010003000500012001b005100000a205400180000030800040000081030000000002000000050001400200201c0000000000000000803000800a000000000002040050180800000200000051c400000000004001000012002804040000002c00000050581f000400180001004144000a43800000000b00000010a20105000000020900005a00018002100000018000000028000000105140004082818000000e00000020000003024e200000000004060000c00000000010000189000000282001001800001840040008038000000060000040a0000002000600106000000130140a000000000000800c4100008040e00000a40020040a0400060080002080082000562d002805860168008000100005000a20028004200000100900000100000004000000000140e00100820140150000600000803000104140144000020300002008118600a08000000b05120100340000000128804200100e00a00000000000a0011800d000800000044004120000004100000003e00000780a000000000180000001c60036d8000c00000000000120005600000000020a400080000271100000058001400000c0000140040e002000281c48090000000200000046c08050008202e00200200008060180c5e02007a00800006800000000a000000080002001034c0800800000180a00000a000c800000001402000000002894000000000000000c00010000080000040000100000160000080000012b000000000000004000000c40a00000000000000000700600005000000428020821020010000000a00d45000000005600b401000000c000000000034000803880020008402000000401c00006c000000700004000800a00000a00900003004000a000040c0020000005100a241058213c01201008b0028107a3d0000c40240c082080c10882ca001000e8020006e30022220000100020000024000e00800000620f200070600000c30046800032000250000040000c0005100000000004c050070c0100000000000004029004805080a058001000180000281042000001000101600088001043e6000000100000018100000028000020000200000a080100008041a4000005000204011740000a00000030800004000000000000a00000100000047020000a000200251061401448000200200000000004050280000041000280000000140000200181000080180241600000200280c0005800180128620020018000004a00000d9c000000a04000800104a008190009c00000000060c00200000c09406008040030c4000040000628004120000800004944100028000a00004018000148108004000000100010002020000080000a00e0000000080510000014000b000a000190000001c20000001000000000000040000280000000000021a000480c0008068008400280a8000140000003600000800000000a08000100600000140a00001a05004000000000000004000918000003803140a043c4800047000300000038000a00205034000a00000800800a000020000000000051400008050230c0000815100000828100020000044000a006009110206000000000080240001a0000000000900500f00240023ac06040000001400000c00000400000001078040000007c0c00020000a000000006c01001200050000040c00000000000000043008008215288000002000441456200290080000000001000280000000008000060840000c02000180000000010000000000000080281000038020000001180201c0c05c006c00280009a00000010000000000008000000030c4000100028008
+    (Nat.mul 3 (Nat.mod n 3571))
+  Nat.land 7 (Nat.xor left right)
 
 def ten80Hint (b : Box) : ℕ := ten80HintNum (number b.minimum)
 
@@ -8686,490 +5983,659 @@ end
 
 section
 namespace OMA.WeirdTen.High
+
+/-- A checked region of the factor search for E ≥ 80. Each child cut
+used below has its own certificate in an earlier declaration. -/
+abbrev Region80 (b : Box) := PLift (b.ClosedWhere (10^21) (residualCondition 80 []))
+
+set_option maxRecDepth 32000 in
+def ten80Block0 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],421,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block1 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],421,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block2 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],421,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block3 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block4 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block5 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block6 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block7 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block8 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block9 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨367,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block10 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨373,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block11 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨379,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block12 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨383,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block13 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨389,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block14 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨397,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block15 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨401,1,true⟩],419,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block16 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],409,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block17 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],401,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block0.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block18 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],401,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block1.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block19 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],401,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block2.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block20 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨389,1,true⟩],401,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block13.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block21 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨397,1,false⟩],401,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block14.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block22 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block3.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block23 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block4.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block24 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block5.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block25 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block6.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block26 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block7.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block27 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block8.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block28 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨367,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block9.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block29 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨373,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block10.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block30 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨379,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block11.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block31 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨383,1,true⟩],397,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block12.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block32 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],389,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block17.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block33 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],389,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block18.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block34 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],389,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block19.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block35 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],389,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block20.down (.cons ten80Block21.down (.cons ten80Block15.down (.cons ten80Block16.down .nil)))) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block36 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],383,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block22.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block37 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],383,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block23.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block38 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],383,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block24.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block39 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],383,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block25.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block40 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],383,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block26.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block41 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],379,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block32.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block42 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],379,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block33.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block43 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],379,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block34.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block44 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,true⟩],379,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block27.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block45 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨367,1,true⟩],379,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block28.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block46 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨373,1,false⟩],379,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block29.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block47 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],379,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block30.down (.cons ten80Block31.down (.cons ten80Block35.down .nil))) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block48 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],373,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block36.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block49 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],373,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block37.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block50 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],373,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block38.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block51 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],373,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block39.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block52 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],373,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block40.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block53 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],367,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block41.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block54 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],367,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block42.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block55 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],367,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block43.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block56 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,false⟩],367,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block44.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block57 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],359,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block48.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block58 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],359,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block49.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block59 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],359,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block50.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block60 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],359,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block51.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block61 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,false⟩],359,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block52.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block62 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],353,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block53.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block63 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],353,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block54.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
+set_option maxRecDepth 32000 in
+def ten80Block64 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],353,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block55.down .nil) (by decide) (by decide) (by decide +kernel)⟩
+
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block0 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],421,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block65 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],349,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block57.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block1 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],421,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block66 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],349,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block58.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block2 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],421,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block67 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,false⟩],349,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block59.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block3 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block68 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],349,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block60.down (.cons ten80Block61.down (.cons ten80Block56.down (.cons ten80Block45.down (.cons ten80Block46.down (.cons ten80Block47.down .nil)))))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block4 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block69 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩,⟨313,1,true⟩],347,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block5 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block70 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩,⟨317,1,true⟩],347,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block6 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block71 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩,⟨331,1,true⟩],347,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block7 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block72 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],347,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block62.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block8 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block73 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩,⟨317,1,true⟩],347,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block9 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨367,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block74 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩,⟨331,1,true⟩],347,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block10 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨373,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block75 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],347,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block63.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block11 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨379,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block76 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],347,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block64.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block12 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨383,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block77 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩,⟨331,1,false⟩],337,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block13 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨389,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block78 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,false⟩],337,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block65.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block14 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨397,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block79 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],331,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block71.down (.cons ten80Block72.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block15 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨401,1,true⟩],419,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block80 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],331,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block74.down (.cons ten80Block75.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block16 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],409,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block96 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩,⟨337,1,true⟩],367,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block17 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],401,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block0 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block97 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩,⟨347,1,true⟩],359,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block18 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],401,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block1 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block81 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],317,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block77.down (.cons ten80Block96.down (.cons ten80Block76.down (.cons ten80Block78.down (.cons ten80Block97.down (.cons ten80Block66.down (.cons ten80Block67.down (.cons ten80Block68.down .nil)))))))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block19 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],401,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block2 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block98 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],883,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block20 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨389,1,true⟩],401,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block13 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block99 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],821,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block98.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block21 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨397,1,false⟩],401,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block14 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block100 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],739,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block99.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block22 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block3 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block101 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],659,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block100.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block23 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block4 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block82 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],617,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block101.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block24 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block5 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block102 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨13,1,true⟩],277,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block25 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block6 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block103 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨13,1,true⟩],191,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block102.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block26 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block7 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block104 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨13,1,false⟩],107,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block103.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block27 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block8 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block83 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨13,1,false⟩],101,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block104.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block28 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨367,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block9 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block105 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],263,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block69.down (.cons ten80Block70.down (.cons ten80Block79.down (.cons ten80Block73.down (.cons ten80Block80.down (.cons ten80Block81.down .nil)))))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block29 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨373,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block10 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block106 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],197,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block105.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block30 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨379,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block11 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block107 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],131,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block106.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block31 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨383,1,true⟩],397,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block12 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block84 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],113,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block107.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block32 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],389,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block17 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block108 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨29,1,false⟩,⟨37,1,false⟩],41,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block33 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],389,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block18 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block109 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨29,1,false⟩,⟨41,1,false⟩],59,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block34 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],389,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block19 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block110 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨29,1,false⟩],41,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block109.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block35 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],389,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block20 (.cons ten80Block21 (.cons ten80Block15 (.cons ten80Block16 .nil)))) (by decide) (by decide) (by decide +kernel)
+def ten80Block111 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨37,1,false⟩],41,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block36 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],383,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block22 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block112 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨41,1,false⟩,⟨43,1,false⟩,⟨47,1,false⟩],53,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block37 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],383,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block23 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block113 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩],31,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block111.down (.cons ten80Block112.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block38 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],383,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block24 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block114 : Region80 ⟨[⟨3,3,false⟩,⟨5,1,true⟩,⟨37,1,false⟩],41,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block39 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],383,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block25 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block115 : Region80 ⟨[⟨3,3,false⟩,⟨5,1,true⟩,⟨41,1,false⟩,⟨53,1,false⟩],67,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block40 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],383,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block26 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block116 : Region80 ⟨[⟨3,3,false⟩,⟨5,1,true⟩,⟨41,1,false⟩],47,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block115.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block41 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],379,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block32 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block117 : Region80 ⟨[⟨3,3,false⟩,⟨5,1,true⟩],47,8⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block42 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],379,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block33 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block85 : Region80 ⟨[⟨3,2,false⟩,⟨5,1,true⟩],29,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block108.down (.cons ten80Block110.down (.cons ten80Block113.down (.cons ten80Block114.down (.cons ten80Block116.down (.cons ten80Block117.down .nil)))))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block43 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],379,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block34 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block118 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨37,1,false⟩],53,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block44 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,true⟩],379,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block27 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block119 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,false⟩],53,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block45 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨367,1,true⟩],379,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block28 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block120 : Region80 ⟨[⟨3,1,true⟩,⟨5,2,false⟩,⟨7,1,false⟩],47,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block46 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨373,1,false⟩],379,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block29 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block86 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨7,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block118.down (.cons ten80Block119.down (.cons ten80Block120.down .nil))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block47 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],379,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block30 (.cons ten80Block31 (.cons ten80Block35 .nil))) (by decide) (by decide) (by decide +kernel)
+def ten80Block121 : Region80 ⟨[⟨3,2,false⟩,⟨5,1,true⟩,⟨19,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block48 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],373,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block36 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block122 : Region80 ⟨[⟨3,2,false⟩,⟨5,1,false⟩,⟨23,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block49 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],373,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block37 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block123 : Region80 ⟨[⟨3,2,true⟩,⟨5,2,false⟩],43,8⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block50 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],373,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block38 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block124 : Region80 ⟨[⟨3,3,false⟩,⟨5,2,false⟩],41,8⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block51 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],373,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block39 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block87 : Region80 ⟨[⟨3,2,false⟩,⟨5,1,false⟩],19,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block121.down (.cons ten80Block122.down (.cons ten80Block85.down (.cons ten80Block123.down (.cons ten80Block124.down .nil))))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block52 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,true⟩],373,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block40 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block125 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨17,1,false⟩,⟨23,1,false⟩,⟨31,1,false⟩],37,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block53 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],367,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block41 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block126 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨17,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block54 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],367,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block42 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block127 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨17,1,false⟩],19,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block125.down (.cons ten80Block126.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block55 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],367,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block43 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block128 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨23,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block56 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨359,1,false⟩],367,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block44 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block129 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩],19,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block128.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block57 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],359,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block48 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block88 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩],17,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block127.down (.cons ten80Block129.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block58 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],359,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block49 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block130 : Region80 ⟨[⟨3,2,false⟩,⟨7,1,false⟩,⟨17,1,false⟩],23,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block59 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,true⟩],359,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block50 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block131 : Region80 ⟨[⟨3,2,true⟩,⟨7,1,false⟩,⟨29,1,false⟩],31,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block60 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨349,1,true⟩],359,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block51 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block132 : Region80 ⟨[⟨3,3,false⟩,⟨7,1,false⟩],31,8⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block61 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨353,1,false⟩],359,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block52 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block133 : Region80 ⟨[⟨3,2,false⟩,⟨7,1,false⟩],23,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block131.down (.cons ten80Block132.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block62 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],353,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block53 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block89 : Region80 ⟨[⟨3,2,false⟩,⟨7,1,false⟩],17,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block130.down (.cons ten80Block133.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block63 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],353,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block54 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block134 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],577,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block82.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block64 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],353,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block55 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block135 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],487,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block134.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block65 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,true⟩],349,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block57 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block136 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],409,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block135.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block66 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨337,1,true⟩],349,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block58 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block137 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨17,1,false⟩],127,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block67 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨347,1,false⟩],349,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block59 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block138 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨17,1,false⟩],61,6⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block137.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block68 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],349,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block60 (.cons ten80Block61 (.cons ten80Block56 (.cons ten80Block45 (.cons ten80Block46 (.cons ten80Block47 .nil)))))) (by decide) (by decide) (by decide +kernel)
+def ten80Block139 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨7,1,false⟩],13,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block83.down (.cons ten80Block138.down (.cons ten80Block86.down .nil))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block69 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩,⟨313,1,true⟩],347,5⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block90 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨7,1,false⟩],11,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block136.down (.cons ten80Block139.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block70 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩,⟨317,1,true⟩],347,5⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block140 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨11,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block71 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩,⟨331,1,true⟩],347,5⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block141 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨11,1,false⟩],17,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block140.down .nil) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block72 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],347,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block62 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block142 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨13,1,false⟩,⟨17,1,false⟩],23,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block73 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩,⟨317,1,true⟩],347,5⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block143 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨13,1,false⟩,⟨19,1,false⟩],29,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block74 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩,⟨331,1,true⟩],347,5⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block144 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨13,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block75 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],347,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block63 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block91 : Region80 ⟨[⟨3,1,true⟩,⟨5,1,false⟩],11,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block141.down (.cons ten80Block142.down (.cons ten80Block143.down (.cons ten80Block144.down (.cons ten80Block88.down .nil))))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block76 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩],347,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block64 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block145 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨11,1,false⟩],59,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block77 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨317,1,true⟩,⟨331,1,false⟩],337,5⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block146 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨13,1,false⟩],31,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block78 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨331,1,false⟩],337,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block65 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block147 : Region80 ⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨17,1,false⟩],41,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block79 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨311,1,true⟩],331,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block71 (.cons ten80Block72 .nil)) (by decide) (by decide) (by decide +kernel)
+def ten80Block148 : Region80 ⟨[⟨3,2,false⟩,⟨5,1,false⟩],13,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block146.down (.cons ten80Block147.down (.cons ten80Block87.down .nil))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block80 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨313,1,true⟩],331,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block74 (.cons ten80Block75 .nil)) (by decide) (by decide) (by decide +kernel)
+def ten80Block92 : Region80 ⟨[⟨3,2,false⟩,⟨5,1,false⟩],11,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block145.down (.cons ten80Block148.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block81 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],317,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block77 (.cons ten80Block76 (.cons ten80Block78 (.cons ten80Block66 (.cons ten80Block67 (.cons ten80Block68 .nil)))))) (by decide) (by decide) (by decide +kernel)
+def ten80Block149 : Region80 ⟨[⟨3,1,true⟩,⟨7,1,false⟩,⟨11,1,false⟩,⟨13,1,false⟩],17,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block82 : (⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨11,1,true⟩],617,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block150 : Region80 ⟨[⟨3,1,true⟩,⟨7,1,false⟩,⟨11,1,false⟩,⟨23,1,false⟩,⟨29,1,false⟩],37,5⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block83 : (⟨[⟨3,1,true⟩,⟨5,1,true⟩,⟨7,1,true⟩,⟨13,1,false⟩],101,6⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block151 : Region80 ⟨[⟨3,1,true⟩,⟨7,1,false⟩,⟨11,1,false⟩,⟨23,1,false⟩],37,6⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block84 : (⟨[⟨3,2,true⟩,⟨5,1,true⟩,⟨7,1,true⟩],113,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block69 (.cons ten80Block70 (.cons ten80Block79 (.cons ten80Block73 (.cons ten80Block80 (.cons ten80Block81 .nil)))))) (by decide) (by decide) (by decide +kernel)
+def ten80Block152 : Region80 ⟨[⟨3,1,true⟩,⟨7,1,false⟩,⟨11,1,false⟩],23,7⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block150.down (.cons ten80Block151.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block85 : (⟨[⟨3,2,false⟩,⟨5,1,true⟩],29,8⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block153 : Region80 ⟨[⟨3,1,true⟩,⟨7,1,false⟩],17,8⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block86 : (⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨7,1,false⟩],29,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block93 : Region80 ⟨[⟨3,1,true⟩,⟨7,1,false⟩],11,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block149.down (.cons ten80Block152.down (.cons ten80Block153.down .nil))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block87 : (⟨[⟨3,2,false⟩,⟨5,1,false⟩],19,8⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block85 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block154 : Region80 ⟨[⟨3,2,false⟩,⟨11,1,false⟩,⟨13,1,false⟩],29,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block88 : (⟨[⟨3,1,true⟩,⟨5,1,false⟩],17,8⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block155 : Region80 ⟨[⟨3,2,false⟩,⟨11,1,false⟩],19,8⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block89 : (⟨[⟨3,2,false⟩,⟨7,1,false⟩],17,8⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block156 : Region80 ⟨[⟨3,2,false⟩,⟨11,1,false⟩],13,8⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block154.down (.cons ten80Block155.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block90 : (⟨[⟨3,1,true⟩,⟨5,1,false⟩,⟨7,1,false⟩],11,7⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block82 (.cons ten80Block83 (.cons ten80Block86 .nil))) (by decide) (by decide) (by decide +kernel)
+def ten80Block157 : Region80 ⟨[⟨3,2,false⟩,⟨13,1,false⟩],17,8⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block91 : (⟨[⟨3,1,true⟩,⟨5,1,false⟩],11,8⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block88 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block94 : Region80 ⟨[⟨3,2,false⟩],11,9⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block156.down (.cons ten80Block157.down .nil)) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block92 : (⟨[⟨3,2,false⟩,⟨5,1,false⟩],11,8⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block87 .nil) (by decide) (by decide) (by decide +kernel)
+def ten80Block158 : Region80 ⟨[⟨3,2,false⟩,⟨7,1,false⟩,⟨11,1,false⟩],23,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block93 : (⟨[⟨3,1,true⟩,⟨7,1,false⟩],11,8⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block159 : Region80 ⟨[⟨3,2,false⟩,⟨7,1,false⟩,⟨13,1,false⟩],19,7⟩ :=
+  ⟨ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block94 : (⟨[⟨3,2,false⟩],11,9⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) .nil (by decide) (by decide) (by decide +kernel)
+def ten80Block160 : Region80 ⟨[⟨3,1,false⟩],7,9⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block93.down (.cons ten80Block158.down (.cons ten80Block159.down (.cons ten80Block89.down (.cons ten80Block94.down .nil))))) (by decide) (by decide) (by decide +kernel)⟩
 
 set_option maxRecDepth 32000 in
-set_option maxHeartbeats 0 in
-theorem ten80Block95 : (⟨[⟨3,1,false⟩],5,9⟩ : Box).ClosedWhere (10^21) (residualCondition 80 []) :=
-  ten80Block (fuel := 160) (.cons ten80Block90 (.cons ten80Block84 (.cons ten80Block91 (.cons ten80Block92 (.cons ten80Block93 (.cons ten80Block89 (.cons ten80Block94 .nil))))))) (by decide) (by decide) (by decide +kernel)
+def ten80Block95 : Region80 ⟨[⟨3,1,false⟩],5,9⟩ :=
+  ⟨ten80Block (fuel := 160) (.cons ten80Block90.down (.cons ten80Block84.down (.cons ten80Block91.down (.cons ten80Block92.down (.cons ten80Block160.down .nil))))) (by decide) (by decide) (by decide +kernel)⟩
 
 theorem ten_high80 {n : ℕ} (hn : n < 10^21) (ho : Odd n) (ha : n.Abundant)
     (hd : ∀ d ∈ n.properDivisors, d.Deficient) (h3 : 3 ∣ n) (hc : n.primeFactors.card = 10)
     (he : 80 ≤ (∑ d ∈ n.properDivisors, d) - n) : n.Pseudoperfect := by
-  apply rootBox_sound (r:=9) (B:=10^21) (Q:=residualCondition 80 []) ten80Block95 hn ho ha hd h3 hc
+  apply rootBox_sound (r:=9) (B:=10^21) (Q:=residualCondition 80 []) ten80Block95.down hn ho ha hd h3 hc
   exact ⟨he,by simp⟩
 
 end OMA.WeirdTen.High
@@ -9178,7 +6644,7 @@ end
 section
 /- The remaining computation consists exactly of the twenty-one root rows. -/
 
-open OMA.WeirdEleven OMA.WeirdSeven OMA.WeirdSeven.H3 OMA.WeirdTwelve
+open OMA.WeirdEleven OMA.WeirdSeven OMA.WeirdSeven.PrimeAtlas OMA.WeirdTwelve
 
 namespace OMA.WeirdTen.CombinedTen
 
@@ -9191,7 +6657,7 @@ theorem from_narrow_rows (rows : ∀ e : ℕ, 0 < e → e ≤ 21 → root 20000 
       (by decide) Replay.Low.valid_initial
   have row := rows e epos elim
   rw [root, ← geom_three] at row
-  exact Combo.run_sound Window.pairTests_sound cap (by omega) modfour pos eqn 9 (pre:=[(3,e)]) (tail:=tail) len f
+  exact Combo.run_sound OMA.WeirdSmallFactor.screened4093_sound cap (by omega) modfour pos eqn 9 (pre:=[(3,e)]) (tail:=tail) len f
     (low:=Narrow.extend 3 e Replay.Low.initial) (by simpa [factValue] using bits)
     Replay.wideAtlas (by decide) floors (by simpa [factValue,factSigma] using row)
 
@@ -9200,6 +6666,14 @@ end
 
 section
 namespace OMA.WeirdTen.CombinedTen
+/- Nodes 0 to 20 start with powers 3^1 to 3^21. For the other nodes,
+a key 48*i+j selects the prime with zero-based index i in the atlas and exponent j+1.
+The h certificates cover all transitions except the listed ones. Each
+listed transition has a separate child certificate used by joinKeys.
+We name the internal nodes u0, u1, etc. A leaf is defined at its test. -/
+abbrev Leaf (u : Node) (key : ℕ) := PLift (Good (next u key))
+abbrev Residual (u : Node) (keys : List ℕ) := PLift (remainder u keys = true)
+
 def u0 := first 1
 def u1 := first 2
 def u2 := first 3
@@ -9209,959 +6683,1669 @@ def u5 := first 6
 def u6 := first 7
 def u7 := first 8
 def u8 := first 9
-def u9 := first 10
-def u10 := first 11
-def u11 := first 12
-def u12 := first 13
-def u13 := first 14
-def u14 := first 15
-def u15 := first 16
-def u16 := first 17
-def u17 := first 18
-def u18 := first 19
-def u19 := first 20
-def u20 := first 21
 def u21 := next u0 0
 def u22 := next u0 1
 def u23 := next u0 3
+
 def u24 := next u0 5
 def u25 := next u0 48
 def u26 := next u0 49
 def u27 := next u0 50
 def u28 := next u0 51
-def u29 := next u0 52
-def u30 := next u0 96
-def u31 := next u1 1
-def u32 := next u1 48
-def u33 := next u1 49
-def u34 := next u1 50
-def u35 := next u1 51
-def u36 := next u1 96
-def u37 := next u2 48
-def u38 := next u2 49
-def u39 := next u2 50
-def u40 := next u2 51
-def u41 := next u2 96
-def u42 := next u2 97
-def u43 := next u2 98
-def u44 := next u2 144
-def u45 := next u3 48
-def u46 := next u3 49
-def u47 := next u3 50
-def u48 := next u3 51
-def u49 := next u3 144
-def u50 := next u4 48
-def u51 := next u5 48
-def u52 := next u5 49
-def u53 := next u5 96
-def u54 := next u5 97
-def u55 := next u6 48
-def u56 := next u6 96
-def u57 := next u7 48
-def u58 := next u21 144
-def u59 := next u21 145
-def u60 := next u21 146
-def u61 := next u21 147
-def u62 := next u21 192
-def u63 := next u21 193
-def u64 := next u21 194
-def u65 := next u22 48
-def u66 := next u22 97
-def u67 := next u22 144
-def u68 := next u23 48
-def u69 := next u23 144
-def u70 := next u25 96
-def u71 := next u25 98
-def u72 := next u25 99
-def u73 := next u25 145
-def u74 := next u26 96
-def u75 := next u26 145
-def u76 := next u27 96
-def u77 := next u27 145
-def u78 := next u28 96
-def u79 := next u32 96
-def u80 := next u32 98
-def u81 := next u32 193
-def u82 := next u32 240
-def u83 := next u32 241
-def u84 := next u32 288
-def u85 := next u33 288
-def u86 := next u34 96
-def u87 := next u34 240
-def u88 := next u35 240
-def u89 := next u37 96
-def u90 := next u37 145
-def u91 := next u37 193
-def u92 := next u37 240
-def u93 := next u37 241
-def u94 := next u37 288
-def u95 := next u39 240
-def u96 := next u39 288
-def u97 := next u41 144
-def u98 := next u42 144
-def u99 := next u45 145
-def u100 := next u45 193
-def u101 := next u45 240
-def u102 := next u45 288
-def u103 := next u51 193
-def u104 := next u51 240
-def u105 := next u51 288
-def u106 := next u53 144
-def u107 := next u55 240
-def u108 := next u58 240
-def u109 := next u58 241
-def u110 := next u58 242
-def u111 := next u58 288
-def u112 := next u58 289
-def u113 := next u59 240
-def u114 := next u59 241
-def u115 := next u59 288
-def u116 := next u60 240
-def u117 := next u62 240
-def u118 := next u62 241
-def u119 := next u63 240
-def u120 := next u65 432
-def u121 := next u65 481
-def u122 := next u65 528
-def u123 := next u65 625
-def u124 := next u65 720
-def u125 := next u66 144
-def u126 := next u67 240
-def u127 := next u70 145
-def u128 := next u70 147
-def u129 := next u70 192
-def u130 := next u70 193
-def u131 := next u70 240
-def u132 := next u71 145
-def u133 := next u71 192
-def u134 := next u73 192
-def u135 := next u74 145
-def u136 := next u74 192
-def u137 := next u74 193
-def u138 := next u76 145
-def u139 := next u76 192
-def u140 := next u76 240
-def u141 := next u78 145
-def u142 := next u78 192
-def u143 := next u79 193
-def u144 := next u79 240
-def u145 := next u81 240
-def u146 := next u82 288
-def u147 := next u87 288
-def u148 := next u89 240
-def u149 := next u89 384
-def u150 := next u90 240
-def u151 := next u90 288
-def u152 := next u90 384
-def u153 := next u91 240
-def u154 := next u91 288
-def u155 := next u92 288
-def u156 := next u92 336
-def u157 := next u95 288
-def u158 := next u97 193
-def u159 := next u97 240
-def u160 := next u99 336
-def u161 := next u99 384
-def u162 := next u101 288
-def u163 := next u101 336
-def u164 := next u104 288
-def u165 := next u108 288
-def u166 := next u108 289
-def u167 := next u108 384
-def u168 := next u108 385
-def u169 := next u108 480
-def u170 := next u109 288
-def u171 := next u109 384
-def u172 := next u111 384
-def u173 := next u111 432
-def u174 := next u113 288
-def u175 := next u113 289
-def u176 := next u113 384
-def u177 := next u116 288
-def u178 := next u117 288
-def u179 := next u117 289
-def u180 := next u119 288
-def u181 := next u120 528
-def u182 := next u120 720
-def u183 := next u120 768
-def u184 := next u122 720
-def u185 := next u122 768
-def u186 := next u125 1056
-def u187 := next u127 192
-def u188 := next u127 193
-def u189 := next u127 240
-def u190 := next u127 241
-def u191 := next u127 288
-def u192 := next u129 240
-def u193 := next u129 241
-def u194 := next u129 288
-def u195 := next u130 240
-def u196 := next u133 240
-def u197 := next u134 240
-def u198 := next u135 192
-def u199 := next u135 288
-def u200 := next u135 336
-def u201 := next u136 288
-def u202 := next u138 192
-def u203 := next u139 240
-def u204 := next u139 288
-def u205 := next u144 384
-def u206 := next u144 720
-def u207 := next u146 336
-def u208 := next u148 720
-def u209 := next u150 528
-def u210 := next u153 384
-def u211 := next u155 336
-def u212 := next u155 384
-def u213 := next u155 528
-def u214 := next u159 288
-def u215 := next u159 336
-def u216 := next u162 336
-def u217 := next u162 384
-def u218 := next u165 384
-def u219 := next u165 385
-def u220 := next u165 433
-def u221 := next u165 480
-def u222 := next u165 481
-def u223 := next u165 528
-def u224 := next u165 529
-def u225 := next u165 576
-def u226 := next u165 624
-def u227 := next u165 672
-def u228 := next u165 720
-def u229 := next u166 384
-def u230 := next u166 480
-def u231 := next u166 576
-def u232 := next u167 480
-def u233 := next u167 528
-def u234 := next u167 576
-def u235 := next u170 384
-def u236 := next u170 480
-def u237 := next u170 528
-def u238 := next u172 432
-def u239 := next u172 480
-def u240 := next u174 384
-def u241 := next u174 480
-def u242 := next u174 528
-def u243 := next u174 576
-def u244 := next u177 384
-def u245 := next u177 480
-def u246 := next u178 384
-def u247 := next u178 480
-def u248 := next u178 528
-def u249 := next u180 384
-def u250 := next u187 288
-def u251 := next u187 336
-def u252 := next u187 384
-def u253 := next u187 432
-def u254 := next u189 288
-def u255 := next u189 336
-def u256 := next u189 384
-def u257 := next u191 336
-def u258 := next u192 288
-def u259 := next u192 336
-def u260 := next u192 384
-def u261 := next u194 336
-def u262 := next u199 384
-def u263 := next u199 432
-def u264 := next u201 336
-def u265 := next u203 288
-def u266 := next u203 336
-def u267 := next u205 768
-def u268 := next u205 864
-def u269 := next u205 912
-def u270 := next u207 384
-def u271 := next u211 384
-def u272 := next u212 528
-def u273 := next u218 528
-def u274 := next u218 576
-def u275 := next u218 624
-def u276 := next u218 672
-def u277 := next u218 768
-def u278 := next u218 816
-def u279 := next u218 864
-def u280 := next u218 912
-def u281 := next u218 960
-def u282 := next u218 1008
-def u283 := next u218 1056
-def u284 := next u218 1104
-def u285 := next u221 528
-def u286 := next u221 576
-def u287 := next u221 624
-def u288 := next u221 672
-def u289 := next u221 720
-def u290 := next u221 768
-def u291 := next u221 816
-def u292 := next u221 864
-def u293 := next u223 576
-def u294 := next u223 624
-def u295 := next u223 672
-def u296 := next u223 720
-def u297 := next u223 768
-def u298 := next u223 816
-def u299 := next u225 624
-def u300 := next u225 672
-def u301 := next u225 720
-def u302 := next u225 768
-def u303 := next u226 672
-def u304 := next u232 528
-def u305 := next u232 576
-def u306 := next u246 480
-def u307 := next u246 528
-def u308 := next u246 576
-def u309 := next u250 1968
-def u310 := next u250 2064
-def u311 := next u250 2112
-def u312 := next u250 2208
-def u313 := next u250 2352
-def u314 := next u250 2496
-def u315 := next u250 2592
-def u316 := next u250 2688
-def u317 := next u250 2736
-def u318 := next u250 2784
-def u319 := next u250 2976
-def u320 := next u258 384
-def u321 := next u258 576
-def u322 := next u258 624
-def u323 := next u258 672
-def u324 := next u259 384
-def u325 := next u274 3840
-def u326 := next u274 3936
-def u327 := next u274 4128
-def u328 := next u275 2160
-def u329 := next u275 2352
-def u330 := next u275 2400
-def u331 := next u275 2448
-def u332 := next u275 2496
-def u333 := next u275 2544
-def u334 := next u275 2592
-def u335 := next u276 1632
-def u336 := next u276 1680
-def u337 := next u276 1728
-def u338 := next u276 1776
-def u339 := next u276 1824
-def u340 := next u277 1344
-def u341 := next u278 1200
-def u342 := next u285 1344
-def u343 := next u285 1392
-def u344 := next u285 1488
-def u345 := next u286 1104
-def u346 := next u289 768
-def u347 := next u320 4416
-end OMA.WeirdTen.CombinedTen
-end
+def u31 := next u0 96
+def u35 := next u1 1
+def u37 := next u1 48
+def u38 := next u1 49
+def u39 := next u1 50
+def u40 := next u1 51
+def u46 := next u2 48
+def u47 := next u2 49
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v346 : Good u346 := by decide +kernel
-theorem h97 : remainder u97 [240,193] = true := by decide +kernel
-theorem h167 : remainder u167 [480,528,576] = true := by decide +kernel
-theorem h104 : remainder u104 [288] = true := by decide +kernel
-theorem v325 : Good u325 := by decide +kernel
-theorem v61 : Good u61 := by decide +kernel
-theorem v244 : Good u244 := by decide +kernel
-theorem h7 : remainder u7 [48] = true := by decide +kernel
-theorem v202 : Good u202 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u48 := next u2 50
+def u49 := next u2 51
+def u50 := next u2 96
+def u51 := next u2 97
+def u52 := next u2 98
+def u54 := next u2 144
+def u55 := next u3 1
+def u56 := next u3 48
+def u57 := next u3 49
+def u58 := next u3 50
+def u60 := next u3 144
+def u62 := next u4 48
+def u65 := next u5 48
+def u68 := next u5 96
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h108 : remainder u108 [288,384,289,480,385] = true := by decide +kernel
-theorem v47 : Good u47 := by decide +kernel
-theorem h55 : remainder u55 [240] = true := by decide +kernel
-theorem h99 : remainder u99 [384,336] = true := by decide +kernel
-theorem v142 : Good u142 := by decide +kernel
-theorem h3 : remainder u3 [48,50,49,144,51] = true := by decide +kernel
-theorem v296 : Good u296 := by decide +kernel
-theorem h172 : remainder u172 [432,480] = true := by decide +kernel
-theorem v266 : Good u266 := by decide +kernel
-theorem v323 : Good u323 := by decide +kernel
-theorem v52 : Good u52 := by decide +kernel
-theorem v309 : Good u309 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u72 := next u6 48
+def u74 := next u6 96
+def u77 := next u7 48
+def u79 := next u21 144
+def u80 := next u21 145
+def u81 := next u21 146
+def u83 := next u21 192
+def u84 := next u21 193
+def u88 := next u22 48
+def u89 := next u22 97
+def u90 := next u22 144
+def u93 := next u23 48
+def u95 := next u23 144
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v238 : Good u238 := by decide +kernel
-theorem h70 : remainder u70 [145,192,193,240,147] = true := by decide +kernel
-theorem v288 : Good u288 := by decide +kernel
-theorem h153 : remainder u153 [384] = true := by decide +kernel
-theorem h89 : remainder u89 [240,384] = true := by decide +kernel
-theorem h109 : remainder u109 [288,384] = true := by decide +kernel
-theorem v324 : Good u324 := by decide +kernel
-theorem v173 : Good u173 := by decide +kernel
-theorem v271 : Good u271 := by decide +kernel
-theorem v291 : Good u291 := by decide +kernel
-theorem v284 : Good u284 := by decide +kernel
-theorem v333 : Good u333 := by decide +kernel
-theorem v318 : Good u318 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u97 := next u25 96
+def u98 := next u25 98
+def u99 := next u25 99
+def u100 := next u25 145
+def u103 := next u26 96
+def u104 := next u26 98
+def u105 := next u26 145
+def u106 := next u27 96
+def u108 := next u27 145
+def u110 := next u28 96
+def u116 := next u37 96
+def u119 := next u37 193
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h60 : remainder u60 [240] = true := by decide +kernel
-theorem h150 : remainder u150 [528] = true := by decide +kernel
-theorem v293 : Good u293 := by decide +kernel
-theorem v98 : Good u98 := by decide +kernel
-theorem h203 : remainder u203 [288,336] = true := by decide +kernel
-theorem v147 : Good u147 := by decide +kernel
-theorem v197 : Good u197 := by decide +kernel
-theorem v50 : Good u50 := by decide +kernel
-theorem v29 : Good u29 := by decide +kernel
-theorem v213 : Good u213 := by decide +kernel
-theorem v103 : Good u103 := by decide +kernel
-theorem v11 : Good u11 := by decide +kernel
-theorem v18 : Good u18 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u120 := next u37 240
+def u121 := next u37 241
+def u124 := next u38 288
+def u125 := next u39 96
+def u127 := next u39 240
+def u131 := next u46 96
+def u133 := next u46 145
+def u134 := next u46 193
+def u135 := next u46 240
+def u136 := next u46 241
+def u138 := next u46 288
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v279 : Good u279 := by decide +kernel
-theorem h134 : remainder u134 [240] = true := by decide +kernel
-theorem v38 : Good u38 := by decide +kernel
-theorem h225 : remainder u225 [624,672,720,768] = true := by decide +kernel
-theorem v151 : Good u151 := by decide +kernel
-theorem h71 : remainder u71 [192,145] = true := by decide +kernel
-theorem h35 : remainder u35 [240] = true := by decide +kernel
-theorem v300 : Good u300 := by decide +kernel
-theorem v185 : Good u185 := by decide +kernel
-theorem v216 : Good u216 := by decide +kernel
-theorem v263 : Good u263 := by decide +kernel
-theorem v339 : Good u339 := by decide +kernel
-theorem v315 : Good u315 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u147 := next u48 240
+def u152 := next u50 144
+def u156 := next u51 144
+def u160 := next u56 145
+def u161 := next u56 193
+def u162 := next u56 240
+def u165 := next u56 288
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h45 : remainder u45 [240,145,193,288] = true := by decide +kernel
-theorem v281 : Good u281 := by decide +kernel
-theorem h170 : remainder u170 [384,480,528] = true := by decide +kernel
-theorem h138 : remainder u138 [192] = true := by decide +kernel
-theorem v56 : Good u56 := by decide +kernel
-theorem h59 : remainder u59 [240,288,241] = true := by decide +kernel
-theorem h28 : remainder u28 [96] = true := by decide +kernel
-theorem h74 : remainder u74 [145,192,193] = true := by decide +kernel
-theorem v141 : Good u141 := by decide +kernel
-theorem v48 : Good u48 := by decide +kernel
-theorem v273 : Good u273 := by decide +kernel
-theorem v12 : Good u12 := by decide +kernel
-theorem v313 : Good u313 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u170 := next u58 240
+def u178 := next u65 240
+def u180 := next u65 288
+def u181 := next u68 144
+def u186 := next u74 144
+def u189 := next u79 240
+def u190 := next u79 241
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v110 : Good u110 := by decide +kernel
-theorem h136 : remainder u136 [288] = true := by decide +kernel
-theorem v126 : Good u126 := by decide +kernel
-theorem h6 : remainder u6 [48,96] = true := by decide +kernel
-theorem h178 : remainder u178 [384,480,528] = true := by decide +kernel
-theorem h155 : remainder u155 [336,384,528] = true := by decide +kernel
-theorem v77 : Good u77 := by decide +kernel
-theorem h25 : remainder u25 [96,98,145,99] = true := by decide +kernel
-theorem v93 : Good u93 := by decide +kernel
-theorem v230 : Good u230 := by decide +kernel
-theorem v243 : Good u243 := by decide +kernel
-theorem v345 : Good u345 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u192 := next u79 288
+def u193 := next u79 289
+def u195 := next u80 240
+def u196 := next u80 241
+def u197 := next u80 288
+def u199 := next u81 240
+def u201 := next u83 240
+def u202 := next u83 241
+def u205 := next u84 240
+def u208 := next u88 432
+def u210 := next u88 528
+def u214 := next u89 144
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h250 : remainder u250 [1968,2064,2112,2208,2352,2496,2592,2688,2736,2784,2976] = true := by decide +kernel
-theorem h1 : remainder u1 [48,50,49,51,1,96] = true := by decide +kernel
-theorem v85 : Good u85 := by decide +kernel
-theorem v287 : Good u287 := by decide +kernel
-theorem h116 : remainder u116 [288] = true := by decide +kernel
-theorem v169 : Good u169 := by decide +kernel
-theorem v64 : Good u64 := by decide +kernel
-theorem v253 : Good u253 := by decide +kernel
-theorem v96 : Good u96 := by decide +kernel
-theorem v301 : Good u301 := by decide +kernel
-theorem v160 : Good u160 := by decide +kernel
-theorem v342 : Good u342 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u217 := next u90 193
+def u218 := next u90 240
+def u225 := next u97 145
+def u226 := next u97 147
+def u227 := next u97 192
+def u228 := next u97 193
+def u230 := next u97 240
+def u232 := next u98 145
+def u233 := next u98 192
+def u236 := next u100 192
+def u238 := next u103 145
+def u239 := next u103 192
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h122 : remainder u122 [720,768] = true := by decide +kernel
-theorem h286 : remainder u286 [1104] = true := by decide +kernel
-theorem v200 : Good u200 := by decide +kernel
-theorem h207 : remainder u207 [384] = true := by decide +kernel
-theorem v195 : Good u195 := by decide +kernel
-theorem h139 : remainder u139 [240,288] = true := by decide +kernel
-theorem v149 : Good u149 := by decide +kernel
-theorem v72 : Good u72 := by decide +kernel
-theorem h119 : remainder u119 [288] = true := by decide +kernel
-theorem v9 : Good u9 := by decide +kernel
-theorem v206 : Good u206 := by decide +kernel
-theorem v330 : Good u330 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u244 := next u106 145
+def u245 := next u106 192
+def u246 := next u106 193
+def u247 := next u106 240
+def u251 := next u110 192
+def u252 := next u116 193
+def u253 := next u116 240
+def u256 := next u119 240
+def u258 := next u120 288
+def u263 := next u127 288
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h51 : remainder u51 [240,288,193] = true := by decide +kernel
-theorem v280 : Good u280 := by decide +kernel
-theorem v267 : Good u267 := by decide +kernel
-theorem h92 : remainder u92 [288,336] = true := by decide +kernel
-theorem v240 : Good u240 := by decide +kernel
-theorem v229 : Good u229 := by decide +kernel
-theorem v304 : Good u304 := by decide +kernel
-theorem h133 : remainder u133 [240] = true := by decide +kernel
-theorem v228 : Good u228 := by decide +kernel
-theorem v54 : Good u54 := by decide +kernel
-theorem v80 : Good u80 := by decide +kernel
-theorem v311 : Good u311 := by decide +kernel
-theorem v319 : Good u319 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u266 := next u131 240
+def u267 := next u131 384
+def u269 := next u133 240
+def u270 := next u133 288
+def u271 := next u133 336
+def u272 := next u133 384
+def u274 := next u134 240
+def u278 := next u135 288
+def u280 := next u135 336
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h320 : remainder u320 [4416] = true := by decide +kernel
-theorem h218 : remainder u218 [576,624,672,816,768,864,912,960,1008,1056,528,1104] = true := by decide +kernel
-theorem v102 : Good u102 := by decide +kernel
-theorem h221 : remainder u221 [720,528,576,672,624,768,816,864] = true := by decide +kernel
-theorem h194 : remainder u194 [336] = true := by decide +kernel
-theorem v132 : Good u132 := by decide +kernel
-theorem v40 : Good u40 := by decide +kernel
-theorem v270 : Good u270 := by decide +kernel
-theorem v265 : Good u265 := by decide +kernel
-theorem v305 : Good u305 := by decide +kernel
-theorem v237 : Good u237 := by decide +kernel
-theorem v334 : Good u334 := by decide +kernel
-theorem v316 : Good u316 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u288 := next u152 240
+def u300 := next u162 288
+def u306 := next u178 288
+def u309 := next u181 240
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h148 : remainder u148 [720] = true := by decide +kernel
-theorem v198 : Good u198 := by decide +kernel
-theorem v175 : Good u175 := by decide +kernel
-theorem v94 : Good u94 := by decide +kernel
-theorem v31 : Good u31 := by decide +kernel
-theorem h111 : remainder u111 [384,432] = true := by decide +kernel
-theorem h81 : remainder u81 [240] = true := by decide +kernel
-theorem h22 : remainder u22 [48,144,97] = true := by decide +kernel
-theorem v290 : Good u290 := by decide +kernel
-theorem v222 : Good u222 := by decide +kernel
-theorem v158 : Good u158 := by decide +kernel
-theorem v328 : Good u328 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u312 := next u189 288
+def u313 := next u189 289
+def u314 := next u189 384
+def u317 := next u189 480
+def u319 := next u190 288
+def u321 := next u190 384
+def u323 := next u192 384
+def u327 := next u195 288
+def u329 := next u195 384
+def u332 := next u197 384
+def u335 := next u201 288
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h34 : remainder u34 [240,96] = true := by decide +kernel
-theorem h39 : remainder u39 [240,288] = true := by decide +kernel
-theorem h187 : remainder u187 [288,336,384,432] = true := by decide +kernel
-theorem h32 : remainder u32 [96,240,193,241,98,288] = true := by decide +kernel
-theorem v86 : Good u86 := by decide +kernel
-theorem v241 : Good u241 := by decide +kernel
-theorem v188 : Good u188 := by decide +kernel
-theorem v307 : Good u307 := by decide +kernel
-theorem h180 : remainder u180 [384] = true := by decide +kernel
-theorem v220 : Good u220 := by decide +kernel
-theorem v302 : Good u302 := by decide +kernel
-theorem v343 : Good u343 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u336 := next u201 289
+def u338 := next u202 288
+def u339 := next u205 288
+def u340 := next u208 528
+def u341 := next u208 720
+def u354 := next u225 192
+def u356 := next u225 240
+def u358 := next u225 288
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h226 : remainder u226 [672] = true := by decide +kernel
-theorem v137 : Good u137 := by decide +kernel
-theorem h146 : remainder u146 [336] = true := by decide +kernel
-theorem h246 : remainder u246 [528,576,480] = true := by decide +kernel
-theorem v256 : Good u256 := by decide +kernel
-theorem h289 : remainder u289 [768] = true := by decide +kernel
-theorem v196 : Good u196 := by decide +kernel
-theorem v128 : Good u128 := by decide +kernel
-theorem v308 : Good u308 := by decide +kernel
-theorem v297 : Good u297 := by decide +kernel
-theorem v84 : Good u84 := by decide +kernel
-theorem v332 : Good u332 := by decide +kernel
-theorem v317 : Good u317 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u362 := next u227 240
+def u363 := next u227 241
+def u364 := next u227 288
+def u366 := next u228 240
+def u368 := next u230 288
+def u371 := next u236 240
+def u376 := next u239 288
+def u381 := next u245 240
+def u382 := next u245 288
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h274 : remainder u274 [3840,3936,4128] = true := by decide +kernel
-theorem h285 : remainder u285 [1392,1344,1488] = true := by decide +kernel
-theorem h27 : remainder u27 [96,145] = true := by decide +kernel
-theorem v163 : Good u163 := by decide +kernel
-theorem h232 : remainder u232 [528,576] = true := by decide +kernel
-theorem h2 : remainder u2 [48,96,50,97,49,51,98,144] = true := by decide +kernel
-theorem v112 : Good u112 := by decide +kernel
-theorem v255 : Good u255 := by decide +kernel
-theorem v88 : Good u88 := by decide +kernel
-theorem v24 : Good u24 := by decide +kernel
-theorem h53 : remainder u53 [144] = true := by decide +kernel
-theorem v337 : Good u337 := by decide +kernel
-theorem v19 : Good u19 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u390 := next u253 384
+def u396 := next u258 336
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v261 : Good u261 := by decide +kernel
-theorem h76 : remainder u76 [192,145,240] = true := by decide +kernel
-theorem h67 : remainder u67 [240] = true := by decide +kernel
-theorem v106 : Good u106 := by decide +kernel
-theorem h120 : remainder u120 [528,720,768] = true := by decide +kernel
-theorem v249 : Good u249 := by decide +kernel
-theorem v184 : Good u184 := by decide +kernel
-theorem v217 : Good u217 := by decide +kernel
-theorem v239 : Good u239 := by decide +kernel
-theorem v44 : Good u44 := by decide +kernel
-theorem v298 : Good u298 := by decide +kernel
-theorem v340 : Good u340 := by decide +kernel
-theorem v17 : Good u17 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u417 := next u278 336
+def u419 := next u278 384
+def u421 := next u280 384
+def u422 := next u288 288
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h276 : remainder u276 [1680,1632,1728,1776,1824] = true := by decide +kernel
-theorem h127 : remainder u127 [192,240,288,241,193] = true := by decide +kernel
-theorem v75 : Good u75 := by decide +kernel
-theorem v193 : Good u193 := by decide +kernel
-theorem v295 : Good u295 := by decide +kernel
-theorem v69 : Good u69 := by decide +kernel
-theorem v179 : Good u179 := by decide +kernel
-theorem h78 : remainder u78 [192,145] = true := by decide +kernel
-theorem v248 : Good u248 := by decide +kernel
-theorem h42 : remainder u42 [144] = true := by decide +kernel
-theorem v347 : Good u347 := by decide +kernel
-theorem v210 : Good u210 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u432 := next u312 384
+def u433 := next u312 385
+def u435 := next u312 480
+def u437 := next u312 528
+def u439 := next u312 576
+def u441 := next u312 624
+def u442 := next u312 672
+def u445 := next u313 384
+def u451 := next u314 480
+def u453 := next u314 528
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h62 : remainder u62 [240,241] = true := by decide +kernel
-theorem v233 : Good u233 := by decide +kernel
-theorem h199 : remainder u199 [384,432] = true := by decide +kernel
-theorem h191 : remainder u191 [336] = true := by decide +kernel
-theorem v176 : Good u176 := by decide +kernel
-theorem v140 : Good u140 := by decide +kernel
-theorem h95 : remainder u95 [288] = true := by decide +kernel
-theorem h192 : remainder u192 [288,336,384] = true := by decide +kernel
-theorem v161 : Good u161 := by decide +kernel
-theorem v303 : Good u303 := by decide +kernel
-theorem v215 : Good u215 := by decide +kernel
-theorem v312 : Good u312 := by decide +kernel
-theorem v314 : Good u314 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u456 := next u319 384
+def u463 := next u323 432
+def u466 := next u327 384
+def u467 := next u327 480
+def u475 := next u335 384
+def u477 := next u335 480
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h4 : remainder u4 [48] = true := by decide +kernel
-theorem h41 : remainder u41 [144] = true := by decide +kernel
-theorem h211 : remainder u211 [384] = true := by decide +kernel
-theorem h129 : remainder u129 [240,288,241] = true := by decide +kernel
-theorem h177 : remainder u177 [384,480] = true := by decide +kernel
-theorem v164 : Good u164 := by decide +kernel
-theorem v152 : Good u152 := by decide +kernel
-theorem v43 : Good u43 := by decide +kernel
-theorem v236 : Good u236 := by decide +kernel
-theorem v154 : Good u154 := by decide +kernel
-theorem v121 : Good u121 := by decide +kernel
-theorem v331 : Good u331 := by decide +kernel
-theorem v15 : Good u15 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u490 := next u354 288
+def u491 := next u354 336
+def u492 := next u354 384
+def u493 := next u354 432
+def u496 := next u356 288
+def u497 := next u356 336
+def u498 := next u356 384
+def u502 := next u362 288
+def u503 := next u362 336
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h166 : remainder u166 [384,480,576] = true := by decide +kernel
-theorem h135 : remainder u135 [288,192,336] = true := by decide +kernel
-theorem h125 : remainder u125 [1056] = true := by decide +kernel
-theorem v46 : Good u46 := by decide +kernel
-theorem v143 : Good u143 := by decide +kernel
-theorem h189 : remainder u189 [384,288,336] = true := by decide +kernel
-theorem v321 : Good u321 := by decide +kernel
-theorem v219 : Good u219 := by decide +kernel
-theorem v157 : Good u157 := by decide +kernel
-theorem v242 : Good u242 := by decide +kernel
-theorem v208 : Good u208 := by decide +kernel
-theorem v10 : Good u10 := by decide +kernel
-theorem v13 : Good u13 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u505 := next u362 384
+def u507 := next u364 336
+def u513 := next u376 336
+def u519 := next u390 768
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h90 : remainder u90 [240,288,384] = true := by decide +kernel
-theorem v145 : Good u145 := by decide +kernel
-theorem v131 : Good u131 := by decide +kernel
-theorem h26 : remainder u26 [96,145] = true := by decide +kernel
-theorem v190 : Good u190 := by decide +kernel
-theorem v299 : Good u299 := by decide +kernel
-theorem h21 : remainder u21 [144,145,192,146,193,194,147] = true := by decide +kernel
-theorem h58 : remainder u58 [240,241,288,242,289] = true := by decide +kernel
-theorem v272 : Good u272 := by decide +kernel
-theorem v105 : Good u105 := by decide +kernel
-theorem v36 : Good u36 := by decide +kernel
-theorem v336 : Good u336 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u531 := next u432 576
+def u532 := next u432 624
+def u533 := next u432 672
+def u534 := next u432 768
+def u535 := next u432 816
+def u536 := next u432 864
+def u537 := next u432 912
+def u538 := next u432 960
+def u544 := next u435 528
+def u545 := next u435 576
+def u546 := next u435 624
+def u547 := next u435 672
+def u548 := next u435 720
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h130 : remainder u130 [240] = true := by decide +kernel
-theorem v114 : Good u114 := by decide +kernel
-theorem h0 : remainder u0 [0,48,1,49,50,51,3,96,52,5] = true := by decide +kernel
-theorem v251 : Good u251 := by decide +kernel
-theorem h79 : remainder u79 [240,193] = true := by decide +kernel
-theorem v181 : Good u181 := by decide +kernel
-theorem h205 : remainder u205 [768,864,912] = true := by decide +kernel
-theorem v282 : Good u282 := by decide +kernel
-theorem v322 : Good u322 := by decide +kernel
-theorem v168 : Good u168 := by decide +kernel
-theorem v224 : Good u224 := by decide +kernel
-theorem v186 : Good u186 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u553 := next u437 576
+def u554 := next u437 624
+def u555 := next u437 672
+def u556 := next u437 720
+def u561 := next u439 624
+def u562 := next u439 672
+def u572 := next u451 528
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h201 : remainder u201 [336] = true := by decide +kernel
-theorem v115 : Good u115 := by decide +kernel
-theorem v156 : Good u156 := by decide +kernel
-theorem v247 : Good u247 := by decide +kernel
-theorem v214 : Good u214 := by decide +kernel
-theorem h91 : remainder u91 [240,288] = true := by decide +kernel
-theorem v8 : Good u8 := by decide +kernel
-theorem v260 : Good u260 := by decide +kernel
-theorem v234 : Good u234 := by decide +kernel
-theorem v262 : Good u262 := by decide +kernel
-theorem v292 : Good u292 := by decide +kernel
-theorem v335 : Good u335 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u586 := next u475 528
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v100 : Good u100 := by decide +kernel
-theorem h275 : remainder u275 [2160,2352,2400,2448,2496,2544,2592] = true := by decide +kernel
-theorem v68 : Good u68 := by decide +kernel
-theorem h144 : remainder u144 [384,720] = true := by decide +kernel
-theorem h212 : remainder u212 [528] = true := by decide +kernel
-theorem h159 : remainder u159 [288,336] = true := by decide +kernel
-theorem v171 : Good u171 := by decide +kernel
-theorem v252 : Good u252 := by decide +kernel
-theorem h23 : remainder u23 [48,144] = true := by decide +kernel
-theorem v257 : Good u257 := by decide +kernel
-theorem v231 : Good u231 := by decide +kernel
-theorem v327 : Good u327 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u623 := next u502 384
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h37 : remainder u37 [240,145,96,193,288,241] = true := by decide +kernel
-theorem h258 : remainder u258 [384,576,624,672] = true := by decide +kernel
-theorem h165 : remainder u165 [384,480,528,576,624,672,385,720,433,481,529] = true := by decide +kernel
-theorem v204 : Good u204 := by decide +kernel
-theorem h162 : remainder u162 [384,336] = true := by decide +kernel
-theorem v30 : Good u30 := by decide +kernel
-theorem v235 : Good u235 := by decide +kernel
-theorem v182 : Good u182 := by decide +kernel
-theorem v49 : Good u49 := by decide +kernel
-theorem h87 : remainder u87 [288] = true := by decide +kernel
-theorem v341 : Good u341 := by decide +kernel
-theorem v310 : Good u310 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def u624 := next u502 576
+def u630 := next u503 384
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h174 : remainder u174 [384,480,528,576] = true := by decide +kernel
-theorem h259 : remainder u259 [384] = true := by decide +kernel
-theorem v118 : Good u118 := by decide +kernel
-theorem h101 : remainder u101 [288,336] = true := by decide +kernel
-theorem v227 : Good u227 := by decide +kernel
-theorem v294 : Good u294 := by decide +kernel
-theorem h63 : remainder u63 [240] = true := by decide +kernel
-theorem h82 : remainder u82 [288] = true := by decide +kernel
-theorem v269 : Good u269 := by decide +kernel
-theorem v283 : Good u283 := by decide +kernel
-theorem v123 : Good u123 := by decide +kernel
-theorem v329 : Good u329 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def h0 : Residual u0 [0,1,3,5,48,49,50,51,52,53,96,97,98,99] := ⟨by decide +kernel⟩
+def h1 : Residual u1 [1,3,48,49,50,51,52,53,96,97,98] := ⟨by decide +kernel⟩
+def h2 : Residual u2 [48,49,50,51,96,97,98,99,144] := ⟨by decide +kernel⟩
+def h3 : Residual u3 [1,48,49,50,51,144] := ⟨by decide +kernel⟩
+def h4 : Residual u4 [1,48,50,96] := ⟨by decide +kernel⟩
+def h5 : Residual u5 [48,49,50,96,97,98,144] := ⟨by decide +kernel⟩
+def h6 : Residual u6 [48,49,96,97,144] := ⟨by decide +kernel⟩
+def h7 : Residual u7 [48] := ⟨by decide +kernel⟩
+def h8 : Residual u8 [48] := ⟨by decide +kernel⟩
+def v9 : PLift (Good (first 10)) := ⟨by decide +kernel⟩
+def v10 : PLift (Good (first 11)) := ⟨by decide +kernel⟩
+def v11 : PLift (Good (first 12)) := ⟨by decide +kernel⟩
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem h278 : remainder u278 [1200] = true := by decide +kernel
-theorem h223 : remainder u223 [576,672,624,720,768,816] = true := by decide +kernel
-theorem h73 : remainder u73 [192] = true := by decide +kernel
-theorem h65 : remainder u65 [432,528,720,625,481] = true := by decide +kernel
-theorem h113 : remainder u113 [288,289,384] = true := by decide +kernel
-theorem v254 : Good u254 := by decide +kernel
-theorem v268 : Good u268 := by decide +kernel
-theorem v124 : Good u124 := by decide +kernel
-theorem v183 : Good u183 := by decide +kernel
-theorem v245 : Good u245 := by decide +kernel
-theorem v209 : Good u209 := by decide +kernel
-theorem v338 : Good u338 := by decide +kernel
-theorem v16 : Good u16 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def v12 : PLift (Good (first 13)) := ⟨by decide +kernel⟩
+def v13 : PLift (Good (first 14)) := ⟨by decide +kernel⟩
+def v14 : PLift (Good (first 15)) := ⟨by decide +kernel⟩
+def v15 : PLift (Good (first 16)) := ⟨by decide +kernel⟩
+def v16 : PLift (Good (first 17)) := ⟨by decide +kernel⟩
+def v17 : PLift (Good (first 18)) := ⟨by decide +kernel⟩
+def v18 : PLift (Good (first 19)) := ⟨by decide +kernel⟩
+def v19 : PLift (Good (first 20)) := ⟨by decide +kernel⟩
+def v20 : PLift (Good (first 21)) := ⟨by decide +kernel⟩
+def h21 : Residual u21 [144,145,146,147,192,193,194,240,241] := ⟨by decide +kernel⟩
+def h22 : Residual u22 [48,97,144,193,240] := ⟨by decide +kernel⟩
+def h23 : Residual u23 [48,97,144] := ⟨by decide +kernel⟩
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v83 : Good u83 := by decide +kernel
-theorem h277 : remainder u277 [1344] = true := by decide +kernel
-theorem h5 : remainder u5 [48,96,97,49] = true := by decide +kernel
-theorem v264 : Good u264 := by decide +kernel
-theorem h117 : remainder u117 [288,289] = true := by decide +kernel
-theorem v57 : Good u57 := by decide +kernel
-theorem v107 : Good u107 := by decide +kernel
-theorem h66 : remainder u66 [144] = true := by decide +kernel
-theorem v306 : Good u306 := by decide +kernel
-theorem v326 : Good u326 := by decide +kernel
-theorem h33 : remainder u33 [288] = true := by decide +kernel
-theorem v344 : Good u344 := by decide +kernel
-theorem v14 : Good u14 := by decide +kernel
-theorem v20 : Good u20 := by decide +kernel
-end OMA.WeirdTen.CombinedTen
-end
+def h24 : Residual u24 [144] := ⟨by decide +kernel⟩
+def h25 : Residual u25 [96,98,99,145,147,192] := ⟨by decide +kernel⟩
+def h26 : Residual u26 [96,98,145] := ⟨by decide +kernel⟩
+def h27 : Residual u27 [96,98,145,192] := ⟨by decide +kernel⟩
+def h28 : Residual u28 [96,145] := ⟨by decide +kernel⟩
+def v29 : Leaf u0 52 := ⟨by decide +kernel⟩
+def v30 : Leaf u0 53 := ⟨by decide +kernel⟩
+def h31 : Residual u31 [144] := ⟨by decide +kernel⟩
+def v32 : Leaf u0 97 := ⟨by decide +kernel⟩
+def v33 : Leaf u0 98 := ⟨by decide +kernel⟩
+def v34 : Leaf u0 99 := ⟨by decide +kernel⟩
+def h35 : Residual u35 [193,289,432] := ⟨by decide +kernel⟩
 
-section
-namespace OMA.WeirdTen.CombinedTen
-theorem v274 : Good u274 := joinKeys u274 [3840,3936,4128] h274 [⟨3840,v325⟩,⟨3936,v326⟩,⟨4128,v327⟩] rfl
-theorem v275 : Good u275 := joinKeys u275 [2160,2352,2400,2448,2496,2544,2592] h275 [⟨2160,v328⟩,⟨2352,v329⟩,⟨2400,v330⟩,⟨2448,v331⟩,⟨2496,v332⟩,⟨2544,v333⟩,⟨2592,v334⟩] rfl
-theorem v276 : Good u276 := joinKeys u276 [1680,1632,1728,1776,1824] h276 [⟨1680,v336⟩,⟨1632,v335⟩,⟨1728,v337⟩,⟨1776,v338⟩,⟨1824,v339⟩] rfl
-theorem v277 : Good u277 := joinKeys u277 [1344] h277 [⟨1344,v340⟩] rfl
-theorem v278 : Good u278 := joinKeys u278 [1200] h278 [⟨1200,v341⟩] rfl
-theorem v285 : Good u285 := joinKeys u285 [1392,1344,1488] h285 [⟨1392,v343⟩,⟨1344,v342⟩,⟨1488,v344⟩] rfl
-theorem v286 : Good u286 := joinKeys u286 [1104] h286 [⟨1104,v345⟩] rfl
-theorem v289 : Good u289 := joinKeys u289 [768] h289 [⟨768,v346⟩] rfl
-theorem v320 : Good u320 := joinKeys u320 [4416] h320 [⟨4416,v347⟩] rfl
-theorem v218 : Good u218 := joinKeys u218 [576,624,672,816,768,864,912,960,1008,1056,528,1104] h218 [⟨576,v274⟩,⟨624,v275⟩,⟨672,v276⟩,⟨816,v278⟩,⟨768,v277⟩,⟨864,v279⟩,⟨912,v280⟩,⟨960,v281⟩,⟨1008,v282⟩,⟨1056,v283⟩,⟨528,v273⟩,⟨1104,v284⟩] rfl
-theorem v221 : Good u221 := joinKeys u221 [720,528,576,672,624,768,816,864] h221 [⟨720,v289⟩,⟨528,v285⟩,⟨576,v286⟩,⟨672,v288⟩,⟨624,v287⟩,⟨768,v290⟩,⟨816,v291⟩,⟨864,v292⟩] rfl
-theorem v223 : Good u223 := joinKeys u223 [576,672,624,720,768,816] h223 [⟨576,v293⟩,⟨672,v295⟩,⟨624,v294⟩,⟨720,v296⟩,⟨768,v297⟩,⟨816,v298⟩] rfl
-theorem v225 : Good u225 := joinKeys u225 [624,672,720,768] h225 [⟨624,v299⟩,⟨672,v300⟩,⟨720,v301⟩,⟨768,v302⟩] rfl
-theorem v226 : Good u226 := joinKeys u226 [672] h226 [⟨672,v303⟩] rfl
-theorem v232 : Good u232 := joinKeys u232 [528,576] h232 [⟨528,v304⟩,⟨576,v305⟩] rfl
-theorem v246 : Good u246 := joinKeys u246 [528,576,480] h246 [⟨528,v307⟩,⟨576,v308⟩,⟨480,v306⟩] rfl
-theorem v250 : Good u250 := joinKeys u250 [1968,2064,2112,2208,2352,2496,2592,2688,2736,2784,2976] h250 [⟨1968,v309⟩,⟨2064,v310⟩,⟨2112,v311⟩,⟨2208,v312⟩,⟨2352,v313⟩,⟨2496,v314⟩,⟨2592,v315⟩,⟨2688,v316⟩,⟨2736,v317⟩,⟨2784,v318⟩,⟨2976,v319⟩] rfl
-theorem v258 : Good u258 := joinKeys u258 [384,576,624,672] h258 [⟨384,v320⟩,⟨576,v321⟩,⟨624,v322⟩,⟨672,v323⟩] rfl
-theorem v259 : Good u259 := joinKeys u259 [384] h259 [⟨384,v324⟩] rfl
-theorem v165 : Good u165 := joinKeys u165 [384,480,528,576,624,672,385,720,433,481,529] h165 [⟨384,v218⟩,⟨480,v221⟩,⟨528,v223⟩,⟨576,v225⟩,⟨624,v226⟩,⟨672,v227⟩,⟨385,v219⟩,⟨720,v228⟩,⟨433,v220⟩,⟨481,v222⟩,⟨529,v224⟩] rfl
-theorem v166 : Good u166 := joinKeys u166 [384,480,576] h166 [⟨384,v229⟩,⟨480,v230⟩,⟨576,v231⟩] rfl
-theorem v167 : Good u167 := joinKeys u167 [480,528,576] h167 [⟨480,v232⟩,⟨528,v233⟩,⟨576,v234⟩] rfl
-theorem v170 : Good u170 := joinKeys u170 [384,480,528] h170 [⟨384,v235⟩,⟨480,v236⟩,⟨528,v237⟩] rfl
-theorem v172 : Good u172 := joinKeys u172 [432,480] h172 [⟨432,v238⟩,⟨480,v239⟩] rfl
-theorem v174 : Good u174 := joinKeys u174 [384,480,528,576] h174 [⟨384,v240⟩,⟨480,v241⟩,⟨528,v242⟩,⟨576,v243⟩] rfl
-theorem v177 : Good u177 := joinKeys u177 [384,480] h177 [⟨384,v244⟩,⟨480,v245⟩] rfl
-theorem v178 : Good u178 := joinKeys u178 [384,480,528] h178 [⟨384,v246⟩,⟨480,v247⟩,⟨528,v248⟩] rfl
-theorem v180 : Good u180 := joinKeys u180 [384] h180 [⟨384,v249⟩] rfl
-theorem v187 : Good u187 := joinKeys u187 [288,336,384,432] h187 [⟨288,v250⟩,⟨336,v251⟩,⟨384,v252⟩,⟨432,v253⟩] rfl
-theorem v189 : Good u189 := joinKeys u189 [384,288,336] h189 [⟨384,v256⟩,⟨288,v254⟩,⟨336,v255⟩] rfl
-theorem v191 : Good u191 := joinKeys u191 [336] h191 [⟨336,v257⟩] rfl
-theorem v192 : Good u192 := joinKeys u192 [288,336,384] h192 [⟨288,v258⟩,⟨336,v259⟩,⟨384,v260⟩] rfl
-theorem v194 : Good u194 := joinKeys u194 [336] h194 [⟨336,v261⟩] rfl
-theorem v199 : Good u199 := joinKeys u199 [384,432] h199 [⟨384,v262⟩,⟨432,v263⟩] rfl
-theorem v201 : Good u201 := joinKeys u201 [336] h201 [⟨336,v264⟩] rfl
-theorem v203 : Good u203 := joinKeys u203 [288,336] h203 [⟨288,v265⟩,⟨336,v266⟩] rfl
-theorem v205 : Good u205 := joinKeys u205 [768,864,912] h205 [⟨768,v267⟩,⟨864,v268⟩,⟨912,v269⟩] rfl
-theorem v207 : Good u207 := joinKeys u207 [384] h207 [⟨384,v270⟩] rfl
-theorem v211 : Good u211 := joinKeys u211 [384] h211 [⟨384,v271⟩] rfl
-theorem v212 : Good u212 := joinKeys u212 [528] h212 [⟨528,v272⟩] rfl
-theorem v108 : Good u108 := joinKeys u108 [288,384,289,480,385] h108 [⟨288,v165⟩,⟨384,v167⟩,⟨289,v166⟩,⟨480,v169⟩,⟨385,v168⟩] rfl
-theorem v109 : Good u109 := joinKeys u109 [288,384] h109 [⟨288,v170⟩,⟨384,v171⟩] rfl
-theorem v111 : Good u111 := joinKeys u111 [384,432] h111 [⟨384,v172⟩,⟨432,v173⟩] rfl
-theorem v113 : Good u113 := joinKeys u113 [288,289,384] h113 [⟨288,v174⟩,⟨289,v175⟩,⟨384,v176⟩] rfl
-theorem v116 : Good u116 := joinKeys u116 [288] h116 [⟨288,v177⟩] rfl
-theorem v117 : Good u117 := joinKeys u117 [288,289] h117 [⟨288,v178⟩,⟨289,v179⟩] rfl
-theorem v119 : Good u119 := joinKeys u119 [288] h119 [⟨288,v180⟩] rfl
-theorem v120 : Good u120 := joinKeys u120 [528,720,768] h120 [⟨528,v181⟩,⟨720,v182⟩,⟨768,v183⟩] rfl
-theorem v122 : Good u122 := joinKeys u122 [720,768] h122 [⟨720,v184⟩,⟨768,v185⟩] rfl
-theorem v125 : Good u125 := joinKeys u125 [1056] h125 [⟨1056,v186⟩] rfl
-theorem v127 : Good u127 := joinKeys u127 [192,240,288,241,193] h127 [⟨192,v187⟩,⟨240,v189⟩,⟨288,v191⟩,⟨241,v190⟩,⟨193,v188⟩] rfl
-theorem v129 : Good u129 := joinKeys u129 [240,288,241] h129 [⟨240,v192⟩,⟨288,v194⟩,⟨241,v193⟩] rfl
-theorem v130 : Good u130 := joinKeys u130 [240] h130 [⟨240,v195⟩] rfl
-theorem v133 : Good u133 := joinKeys u133 [240] h133 [⟨240,v196⟩] rfl
-theorem v134 : Good u134 := joinKeys u134 [240] h134 [⟨240,v197⟩] rfl
-theorem v135 : Good u135 := joinKeys u135 [288,192,336] h135 [⟨288,v199⟩,⟨192,v198⟩,⟨336,v200⟩] rfl
-theorem v136 : Good u136 := joinKeys u136 [288] h136 [⟨288,v201⟩] rfl
-theorem v138 : Good u138 := joinKeys u138 [192] h138 [⟨192,v202⟩] rfl
-theorem v139 : Good u139 := joinKeys u139 [240,288] h139 [⟨240,v203⟩,⟨288,v204⟩] rfl
-theorem v144 : Good u144 := joinKeys u144 [384,720] h144 [⟨384,v205⟩,⟨720,v206⟩] rfl
-theorem v146 : Good u146 := joinKeys u146 [336] h146 [⟨336,v207⟩] rfl
-theorem v148 : Good u148 := joinKeys u148 [720] h148 [⟨720,v208⟩] rfl
-theorem v150 : Good u150 := joinKeys u150 [528] h150 [⟨528,v209⟩] rfl
-theorem v153 : Good u153 := joinKeys u153 [384] h153 [⟨384,v210⟩] rfl
-theorem v155 : Good u155 := joinKeys u155 [336,384,528] h155 [⟨336,v211⟩,⟨384,v212⟩,⟨528,v213⟩] rfl
-theorem v159 : Good u159 := joinKeys u159 [288,336] h159 [⟨288,v214⟩,⟨336,v215⟩] rfl
-theorem v162 : Good u162 := joinKeys u162 [384,336] h162 [⟨384,v217⟩,⟨336,v216⟩] rfl
-theorem v58 : Good u58 := joinKeys u58 [240,241,288,242,289] h58 [⟨240,v108⟩,⟨241,v109⟩,⟨288,v111⟩,⟨242,v110⟩,⟨289,v112⟩] rfl
-theorem v59 : Good u59 := joinKeys u59 [240,288,241] h59 [⟨240,v113⟩,⟨288,v115⟩,⟨241,v114⟩] rfl
-theorem v60 : Good u60 := joinKeys u60 [240] h60 [⟨240,v116⟩] rfl
-theorem v62 : Good u62 := joinKeys u62 [240,241] h62 [⟨240,v117⟩,⟨241,v118⟩] rfl
-theorem v63 : Good u63 := joinKeys u63 [240] h63 [⟨240,v119⟩] rfl
-theorem v65 : Good u65 := joinKeys u65 [432,528,720,625,481] h65 [⟨432,v120⟩,⟨528,v122⟩,⟨720,v124⟩,⟨625,v123⟩,⟨481,v121⟩] rfl
-theorem v66 : Good u66 := joinKeys u66 [144] h66 [⟨144,v125⟩] rfl
-theorem v67 : Good u67 := joinKeys u67 [240] h67 [⟨240,v126⟩] rfl
-theorem v70 : Good u70 := joinKeys u70 [145,192,193,240,147] h70 [⟨145,v127⟩,⟨192,v129⟩,⟨193,v130⟩,⟨240,v131⟩,⟨147,v128⟩] rfl
-theorem v71 : Good u71 := joinKeys u71 [192,145] h71 [⟨192,v133⟩,⟨145,v132⟩] rfl
-theorem v73 : Good u73 := joinKeys u73 [192] h73 [⟨192,v134⟩] rfl
-theorem v74 : Good u74 := joinKeys u74 [145,192,193] h74 [⟨145,v135⟩,⟨192,v136⟩,⟨193,v137⟩] rfl
-theorem v76 : Good u76 := joinKeys u76 [192,145,240] h76 [⟨192,v139⟩,⟨145,v138⟩,⟨240,v140⟩] rfl
-theorem v78 : Good u78 := joinKeys u78 [192,145] h78 [⟨192,v142⟩,⟨145,v141⟩] rfl
-theorem v79 : Good u79 := joinKeys u79 [240,193] h79 [⟨240,v144⟩,⟨193,v143⟩] rfl
-theorem v81 : Good u81 := joinKeys u81 [240] h81 [⟨240,v145⟩] rfl
-theorem v82 : Good u82 := joinKeys u82 [288] h82 [⟨288,v146⟩] rfl
-theorem v87 : Good u87 := joinKeys u87 [288] h87 [⟨288,v147⟩] rfl
-theorem v89 : Good u89 := joinKeys u89 [240,384] h89 [⟨240,v148⟩,⟨384,v149⟩] rfl
-theorem v90 : Good u90 := joinKeys u90 [240,288,384] h90 [⟨240,v150⟩,⟨288,v151⟩,⟨384,v152⟩] rfl
-theorem v91 : Good u91 := joinKeys u91 [240,288] h91 [⟨240,v153⟩,⟨288,v154⟩] rfl
-theorem v92 : Good u92 := joinKeys u92 [288,336] h92 [⟨288,v155⟩,⟨336,v156⟩] rfl
-theorem v95 : Good u95 := joinKeys u95 [288] h95 [⟨288,v157⟩] rfl
-theorem v97 : Good u97 := joinKeys u97 [240,193] h97 [⟨240,v159⟩,⟨193,v158⟩] rfl
-theorem v99 : Good u99 := joinKeys u99 [384,336] h99 [⟨384,v161⟩,⟨336,v160⟩] rfl
-theorem v101 : Good u101 := joinKeys u101 [288,336] h101 [⟨288,v162⟩,⟨336,v163⟩] rfl
-theorem v104 : Good u104 := joinKeys u104 [288] h104 [⟨288,v164⟩] rfl
-theorem v21 : Good u21 := joinKeys u21 [144,145,192,146,193,194,147] h21 [⟨144,v58⟩,⟨145,v59⟩,⟨192,v62⟩,⟨146,v60⟩,⟨193,v63⟩,⟨194,v64⟩,⟨147,v61⟩] rfl
-theorem v22 : Good u22 := joinKeys u22 [48,144,97] h22 [⟨48,v65⟩,⟨144,v67⟩,⟨97,v66⟩] rfl
-theorem v23 : Good u23 := joinKeys u23 [48,144] h23 [⟨48,v68⟩,⟨144,v69⟩] rfl
-theorem v25 : Good u25 := joinKeys u25 [96,98,145,99] h25 [⟨96,v70⟩,⟨98,v71⟩,⟨145,v73⟩,⟨99,v72⟩] rfl
-theorem v26 : Good u26 := joinKeys u26 [96,145] h26 [⟨96,v74⟩,⟨145,v75⟩] rfl
-theorem v27 : Good u27 := joinKeys u27 [96,145] h27 [⟨96,v76⟩,⟨145,v77⟩] rfl
-theorem v28 : Good u28 := joinKeys u28 [96] h28 [⟨96,v78⟩] rfl
-theorem v32 : Good u32 := joinKeys u32 [96,240,193,241,98,288] h32 [⟨96,v79⟩,⟨240,v82⟩,⟨193,v81⟩,⟨241,v83⟩,⟨98,v80⟩,⟨288,v84⟩] rfl
-theorem v33 : Good u33 := joinKeys u33 [288] h33 [⟨288,v85⟩] rfl
-theorem v34 : Good u34 := joinKeys u34 [240,96] h34 [⟨240,v87⟩,⟨96,v86⟩] rfl
-theorem v35 : Good u35 := joinKeys u35 [240] h35 [⟨240,v88⟩] rfl
-theorem v37 : Good u37 := joinKeys u37 [240,145,96,193,288,241] h37 [⟨240,v92⟩,⟨145,v90⟩,⟨96,v89⟩,⟨193,v91⟩,⟨288,v94⟩,⟨241,v93⟩] rfl
-theorem v39 : Good u39 := joinKeys u39 [240,288] h39 [⟨240,v95⟩,⟨288,v96⟩] rfl
-theorem v41 : Good u41 := joinKeys u41 [144] h41 [⟨144,v97⟩] rfl
-theorem v42 : Good u42 := joinKeys u42 [144] h42 [⟨144,v98⟩] rfl
-theorem v45 : Good u45 := joinKeys u45 [240,145,193,288] h45 [⟨240,v101⟩,⟨145,v99⟩,⟨193,v100⟩,⟨288,v102⟩] rfl
-theorem v51 : Good u51 := joinKeys u51 [240,288,193] h51 [⟨240,v104⟩,⟨288,v105⟩,⟨193,v103⟩] rfl
-theorem v53 : Good u53 := joinKeys u53 [144] h53 [⟨144,v106⟩] rfl
-theorem v55 : Good u55 := joinKeys u55 [240] h55 [⟨240,v107⟩] rfl
-theorem v0 : Good u0 := joinKeys u0 [0,48,1,49,50,51,3,96,52,5] h0 [⟨0,v21⟩,⟨48,v25⟩,⟨1,v22⟩,⟨49,v26⟩,⟨50,v27⟩,⟨51,v28⟩,⟨3,v23⟩,⟨96,v30⟩,⟨52,v29⟩,⟨5,v24⟩] rfl
-theorem v1 : Good u1 := joinKeys u1 [48,50,49,51,1,96] h1 [⟨48,v32⟩,⟨50,v34⟩,⟨49,v33⟩,⟨51,v35⟩,⟨1,v31⟩,⟨96,v36⟩] rfl
-theorem v2 : Good u2 := joinKeys u2 [48,96,50,97,49,51,98,144] h2 [⟨48,v37⟩,⟨96,v41⟩,⟨50,v39⟩,⟨97,v42⟩,⟨49,v38⟩,⟨51,v40⟩,⟨98,v43⟩,⟨144,v44⟩] rfl
-theorem v3 : Good u3 := joinKeys u3 [48,50,49,144,51] h3 [⟨48,v45⟩,⟨50,v47⟩,⟨49,v46⟩,⟨144,v49⟩,⟨51,v48⟩] rfl
-theorem v4 : Good u4 := joinKeys u4 [48] h4 [⟨48,v50⟩] rfl
-theorem v5 : Good u5 := joinKeys u5 [48,96,97,49] h5 [⟨48,v51⟩,⟨96,v53⟩,⟨97,v54⟩,⟨49,v52⟩] rfl
-theorem v6 : Good u6 := joinKeys u6 [48,96] h6 [⟨48,v55⟩,⟨96,v56⟩] rfl
-theorem v7 : Good u7 := joinKeys u7 [48] h7 [⟨48,v57⟩] rfl
+def v36 : Leaf u1 3 := ⟨by decide +kernel⟩
+def h37 : Residual u37 [96,98,99,193,240,241,242,288] := ⟨by decide +kernel⟩
+def h38 : Residual u38 [288] := ⟨by decide +kernel⟩
+def h39 : Residual u39 [96,193,240,288] := ⟨by decide +kernel⟩
+def h40 : Residual u40 [96,240] := ⟨by decide +kernel⟩
+def v41 : Leaf u1 52 := ⟨by decide +kernel⟩
+def v42 : Leaf u1 53 := ⟨by decide +kernel⟩
+def v43 : Leaf u1 96 := ⟨by decide +kernel⟩
+def v44 : Leaf u1 97 := ⟨by decide +kernel⟩
+def v45 : Leaf u1 98 := ⟨by decide +kernel⟩
+def h46 : Residual u46 [96,98,145,193,240,241,242,288,289,290,336] := ⟨by decide +kernel⟩
+def h47 : Residual u47 [145,193,288] := ⟨by decide +kernel⟩
+
+def h48 : Residual u48 [96,193,240,241,288] := ⟨by decide +kernel⟩
+def h49 : Residual u49 [240,288] := ⟨by decide +kernel⟩
+def h50 : Residual u50 [144,145,146,240] := ⟨by decide +kernel⟩
+def h51 : Residual u51 [144] := ⟨by decide +kernel⟩
+def h52 : Residual u52 [144] := ⟨by decide +kernel⟩
+def v53 : Leaf u2 99 := ⟨by decide +kernel⟩
+def h54 : Residual u54 [193] := ⟨by decide +kernel⟩
+def h55 : Residual u55 [432] := ⟨by decide +kernel⟩
+def h56 : Residual u56 [145,193,240,241,242,288,336] := ⟨by decide +kernel⟩
+def h57 : Residual u57 [145,193,288] := ⟨by decide +kernel⟩
+def h58 : Residual u58 [240,288] := ⟨by decide +kernel⟩
+def v59 : Leaf u3 51 := ⟨by decide +kernel⟩
+
+def h60 : Residual u60 [193] := ⟨by decide +kernel⟩
+def v61 : Leaf u4 1 := ⟨by decide +kernel⟩
+def h62 : Residual u62 [193,240] := ⟨by decide +kernel⟩
+def v63 : Leaf u4 50 := ⟨by decide +kernel⟩
+def v64 : Leaf u4 96 := ⟨by decide +kernel⟩
+def h65 : Residual u65 [96,145,193,240,241,288] := ⟨by decide +kernel⟩
+def v66 : Leaf u5 49 := ⟨by decide +kernel⟩
+def v67 : Leaf u5 50 := ⟨by decide +kernel⟩
+def h68 : Residual u68 [144] := ⟨by decide +kernel⟩
+def v69 : Leaf u5 97 := ⟨by decide +kernel⟩
+def v70 : Leaf u5 98 := ⟨by decide +kernel⟩
+def v71 : Leaf u5 144 := ⟨by decide +kernel⟩
+
+def h72 : Residual u72 [96,145,240,288] := ⟨by decide +kernel⟩
+def v73 : Leaf u6 49 := ⟨by decide +kernel⟩
+def h74 : Residual u74 [144] := ⟨by decide +kernel⟩
+def v75 : Leaf u6 97 := ⟨by decide +kernel⟩
+def v76 : Leaf u6 144 := ⟨by decide +kernel⟩
+def h77 : Residual u77 [96,240] := ⟨by decide +kernel⟩
+def v78 : Leaf u8 48 := ⟨by decide +kernel⟩
+def h79 : Residual u79 [240,241,242,288,289,290] := ⟨by decide +kernel⟩
+def h80 : Residual u80 [240,241,288,289] := ⟨by decide +kernel⟩
+def h81 : Residual u81 [240,241] := ⟨by decide +kernel⟩
+def v82 : Leaf u21 147 := ⟨by decide +kernel⟩
+def h83 : Residual u83 [240,241,288,289] := ⟨by decide +kernel⟩
+
+def h84 : Residual u84 [240,288] := ⟨by decide +kernel⟩
+def v85 : Leaf u21 194 := ⟨by decide +kernel⟩
+def v86 : Leaf u21 240 := ⟨by decide +kernel⟩
+def v87 : Leaf u21 241 := ⟨by decide +kernel⟩
+def h88 : Residual u88 [337,432,481,528,625,720,768] := ⟨by decide +kernel⟩
+def h89 : Residual u89 [144,193,432] := ⟨by decide +kernel⟩
+def h90 : Residual u90 [193,240,289] := ⟨by decide +kernel⟩
+def v91 : Leaf u22 193 := ⟨by decide +kernel⟩
+def v92 : Leaf u22 240 := ⟨by decide +kernel⟩
+def h93 : Residual u93 [432,528,720] := ⟨by decide +kernel⟩
+def v94 : Leaf u23 97 := ⟨by decide +kernel⟩
+def h95 : Residual u95 [193,240] := ⟨by decide +kernel⟩
+
+def v96 : Leaf u24 144 := ⟨by decide +kernel⟩
+def h97 : Residual u97 [145,147,192,193,194,240,241] := ⟨by decide +kernel⟩
+def h98 : Residual u98 [145,192,193] := ⟨by decide +kernel⟩
+def h99 : Residual u99 [192] := ⟨by decide +kernel⟩
+def h100 : Residual u100 [192,193] := ⟨by decide +kernel⟩
+def v101 : Leaf u25 147 := ⟨by decide +kernel⟩
+def v102 : Leaf u25 192 := ⟨by decide +kernel⟩
+def h103 : Residual u103 [145,192,193,288] := ⟨by decide +kernel⟩
+def h104 : Residual u104 [192] := ⟨by decide +kernel⟩
+def h105 : Residual u105 [192] := ⟨by decide +kernel⟩
+def h106 : Residual u106 [145,192,193,240,241] := ⟨by decide +kernel⟩
+def v107 : Leaf u27 98 := ⟨by decide +kernel⟩
+
+def h108 : Residual u108 [192] := ⟨by decide +kernel⟩
+def v109 : Leaf u27 192 := ⟨by decide +kernel⟩
+def h110 : Residual u110 [145,192] := ⟨by decide +kernel⟩
+def v111 : Leaf u28 145 := ⟨by decide +kernel⟩
+def v112 : Leaf u31 144 := ⟨by decide +kernel⟩
+def v113 : Leaf u35 193 := ⟨by decide +kernel⟩
+def v114 : Leaf u35 289 := ⟨by decide +kernel⟩
+def v115 : Leaf u35 432 := ⟨by decide +kernel⟩
+def h116 : Residual u116 [193,240,337,384] := ⟨by decide +kernel⟩
+def v117 : Leaf u37 98 := ⟨by decide +kernel⟩
+def v118 : Leaf u37 99 := ⟨by decide +kernel⟩
+def h119 : Residual u119 [240,288] := ⟨by decide +kernel⟩
+
+def h120 : Residual u120 [288,336] := ⟨by decide +kernel⟩
+def h121 : Residual u121 [288] := ⟨by decide +kernel⟩
+def v122 : Leaf u37 242 := ⟨by decide +kernel⟩
+def v123 : Leaf u37 288 := ⟨by decide +kernel⟩
+def h124 : Residual u124 [336] := ⟨by decide +kernel⟩
+def h125 : Residual u125 [240] := ⟨by decide +kernel⟩
+def v126 : Leaf u39 193 := ⟨by decide +kernel⟩
+def h127 : Residual u127 [288,336] := ⟨by decide +kernel⟩
+def v128 : Leaf u39 288 := ⟨by decide +kernel⟩
+def v129 : Leaf u40 96 := ⟨by decide +kernel⟩
+def v130 : Leaf u40 240 := ⟨by decide +kernel⟩
+def h131 : Residual u131 [193,240,384,432] := ⟨by decide +kernel⟩
+
+def v132 : Leaf u46 98 := ⟨by decide +kernel⟩
+def h133 : Residual u133 [240,288,336,384,432] := ⟨by decide +kernel⟩
+def h134 : Residual u134 [240,288,336,384] := ⟨by decide +kernel⟩
+def h135 : Residual u135 [288,289,336,384] := ⟨by decide +kernel⟩
+def h136 : Residual u136 [288] := ⟨by decide +kernel⟩
+def v137 : Leaf u46 242 := ⟨by decide +kernel⟩
+def h138 : Residual u138 [336,384] := ⟨by decide +kernel⟩
+def v139 : Leaf u46 289 := ⟨by decide +kernel⟩
+def v140 : Leaf u46 290 := ⟨by decide +kernel⟩
+def v141 : Leaf u46 336 := ⟨by decide +kernel⟩
+def v142 : Leaf u47 145 := ⟨by decide +kernel⟩
+def v143 : Leaf u47 193 := ⟨by decide +kernel⟩
+
+def v144 : Leaf u47 288 := ⟨by decide +kernel⟩
+def v145 : Leaf u48 96 := ⟨by decide +kernel⟩
+def v146 : Leaf u48 193 := ⟨by decide +kernel⟩
+def h147 : Residual u147 [288,336] := ⟨by decide +kernel⟩
+def v148 : Leaf u48 241 := ⟨by decide +kernel⟩
+def v149 : Leaf u48 288 := ⟨by decide +kernel⟩
+def v150 : Leaf u49 240 := ⟨by decide +kernel⟩
+def v151 : Leaf u49 288 := ⟨by decide +kernel⟩
+def h152 : Residual u152 [193,240,288,289,336] := ⟨by decide +kernel⟩
+def v153 : Leaf u50 145 := ⟨by decide +kernel⟩
+def v154 : Leaf u50 146 := ⟨by decide +kernel⟩
+def v155 : Leaf u50 240 := ⟨by decide +kernel⟩
+
+def h156 : Residual u156 [288,336] := ⟨by decide +kernel⟩
+def v157 : Leaf u52 144 := ⟨by decide +kernel⟩
+def v158 : Leaf u54 193 := ⟨by decide +kernel⟩
+def v159 : Leaf u55 432 := ⟨by decide +kernel⟩
+def h160 : Residual u160 [240,336,384,432] := ⟨by decide +kernel⟩
+def h161 : Residual u161 [240,336] := ⟨by decide +kernel⟩
+def h162 : Residual u162 [288,289,336,384] := ⟨by decide +kernel⟩
+def v163 : Leaf u56 241 := ⟨by decide +kernel⟩
+def v164 : Leaf u56 242 := ⟨by decide +kernel⟩
+def h165 : Residual u165 [336] := ⟨by decide +kernel⟩
+def v166 : Leaf u56 336 := ⟨by decide +kernel⟩
+def v167 : Leaf u57 145 := ⟨by decide +kernel⟩
+
+def v168 : Leaf u57 193 := ⟨by decide +kernel⟩
+def v169 : Leaf u57 288 := ⟨by decide +kernel⟩
+def h170 : Residual u170 [288] := ⟨by decide +kernel⟩
+def v171 : Leaf u58 288 := ⟨by decide +kernel⟩
+def v172 : Leaf u60 193 := ⟨by decide +kernel⟩
+def v173 : Leaf u62 193 := ⟨by decide +kernel⟩
+def v174 : Leaf u62 240 := ⟨by decide +kernel⟩
+def v175 : Leaf u65 96 := ⟨by decide +kernel⟩
+def v176 : Leaf u65 145 := ⟨by decide +kernel⟩
+def v177 : Leaf u65 193 := ⟨by decide +kernel⟩
+def h178 : Residual u178 [288,336] := ⟨by decide +kernel⟩
+def v179 : Leaf u65 241 := ⟨by decide +kernel⟩
+
+def h180 : Residual u180 [336] := ⟨by decide +kernel⟩
+def h181 : Residual u181 [240,288] := ⟨by decide +kernel⟩
+def v182 : Leaf u72 96 := ⟨by decide +kernel⟩
+def v183 : Leaf u72 145 := ⟨by decide +kernel⟩
+def v184 : Leaf u72 240 := ⟨by decide +kernel⟩
+def v185 : Leaf u72 288 := ⟨by decide +kernel⟩
+def h186 : Residual u186 [240] := ⟨by decide +kernel⟩
+def v187 : Leaf u77 96 := ⟨by decide +kernel⟩
+def v188 : Leaf u77 240 := ⟨by decide +kernel⟩
+def h189 : Residual u189 [288,289,384,385,433,480,528] := ⟨by decide +kernel⟩
+def h190 : Residual u190 [288,289,384,480] := ⟨by decide +kernel⟩
+def v191 : Leaf u79 242 := ⟨by decide +kernel⟩
+
+def h192 : Residual u192 [384,385,432] := ⟨by decide +kernel⟩
+def h193 : Residual u193 [384] := ⟨by decide +kernel⟩
+def v194 : Leaf u79 290 := ⟨by decide +kernel⟩
+def h195 : Residual u195 [288,289,384,480] := ⟨by decide +kernel⟩
+def h196 : Residual u196 [288] := ⟨by decide +kernel⟩
+def h197 : Residual u197 [384,432] := ⟨by decide +kernel⟩
+def v198 : Leaf u80 289 := ⟨by decide +kernel⟩
+def h199 : Residual u199 [288] := ⟨by decide +kernel⟩
+def v200 : Leaf u81 241 := ⟨by decide +kernel⟩
+def h201 : Residual u201 [288,289,384] := ⟨by decide +kernel⟩
+def h202 : Residual u202 [288] := ⟨by decide +kernel⟩
+def v203 : Leaf u83 288 := ⟨by decide +kernel⟩
+
+def v204 : Leaf u83 289 := ⟨by decide +kernel⟩
+def h205 : Residual u205 [288] := ⟨by decide +kernel⟩
+def v206 : Leaf u84 288 := ⟨by decide +kernel⟩
+def v207 : Leaf u88 337 := ⟨by decide +kernel⟩
+def h208 : Residual u208 [528,720,768,1056,1152] := ⟨by decide +kernel⟩
+def v209 : Leaf u88 481 := ⟨by decide +kernel⟩
+def h210 : Residual u210 [720,768,864] := ⟨by decide +kernel⟩
+def v211 : Leaf u88 625 := ⟨by decide +kernel⟩
+def v212 : Leaf u88 720 := ⟨by decide +kernel⟩
+def v213 : Leaf u88 768 := ⟨by decide +kernel⟩
+def h214 : Residual u214 [912,1056,1344] := ⟨by decide +kernel⟩
+def v215 : Leaf u89 193 := ⟨by decide +kernel⟩
+
+def v216 : Leaf u89 432 := ⟨by decide +kernel⟩
+def h217 : Residual u217 [432] := ⟨by decide +kernel⟩
+def h218 : Residual u218 [289,528] := ⟨by decide +kernel⟩
+def v219 : Leaf u90 289 := ⟨by decide +kernel⟩
+def v220 : Leaf u93 432 := ⟨by decide +kernel⟩
+def v221 : Leaf u93 528 := ⟨by decide +kernel⟩
+def v222 : Leaf u93 720 := ⟨by decide +kernel⟩
+def v223 : Leaf u95 193 := ⟨by decide +kernel⟩
+def v224 : Leaf u95 240 := ⟨by decide +kernel⟩
+def h225 : Residual u225 [192,193,240,241,288,336,384] := ⟨by decide +kernel⟩
+def h226 : Residual u226 [192] := ⟨by decide +kernel⟩
+def h227 : Residual u227 [240,241,288,336] := ⟨by decide +kernel⟩
+
+def h228 : Residual u228 [240,288] := ⟨by decide +kernel⟩
+def v229 : Leaf u97 194 := ⟨by decide +kernel⟩
+def h230 : Residual u230 [288] := ⟨by decide +kernel⟩
+def v231 : Leaf u97 241 := ⟨by decide +kernel⟩
+def h232 : Residual u232 [192] := ⟨by decide +kernel⟩
+def h233 : Residual u233 [240] := ⟨by decide +kernel⟩
+def v234 : Leaf u98 193 := ⟨by decide +kernel⟩
+def v235 : Leaf u99 192 := ⟨by decide +kernel⟩
+def h236 : Residual u236 [240,288] := ⟨by decide +kernel⟩
+def v237 : Leaf u100 193 := ⟨by decide +kernel⟩
+def h238 : Residual u238 [192,288,336] := ⟨by decide +kernel⟩
+def h239 : Residual u239 [288,336] := ⟨by decide +kernel⟩
+
+def v240 : Leaf u103 193 := ⟨by decide +kernel⟩
+def v241 : Leaf u103 288 := ⟨by decide +kernel⟩
+def v242 : Leaf u104 192 := ⟨by decide +kernel⟩
+def v243 : Leaf u105 192 := ⟨by decide +kernel⟩
+def h244 : Residual u244 [192,240,288] := ⟨by decide +kernel⟩
+def h245 : Residual u245 [240,288,336] := ⟨by decide +kernel⟩
+def h246 : Residual u246 [240] := ⟨by decide +kernel⟩
+def h247 : Residual u247 [288] := ⟨by decide +kernel⟩
+def v248 : Leaf u106 241 := ⟨by decide +kernel⟩
+def v249 : Leaf u108 192 := ⟨by decide +kernel⟩
+def v250 : Leaf u110 145 := ⟨by decide +kernel⟩
+def h251 : Residual u251 [240] := ⟨by decide +kernel⟩
+
+def h252 : Residual u252 [384,432] := ⟨by decide +kernel⟩
+def h253 : Residual u253 [337,384,481,720,768] := ⟨by decide +kernel⟩
+def v254 : Leaf u116 337 := ⟨by decide +kernel⟩
+def v255 : Leaf u116 384 := ⟨by decide +kernel⟩
+def h256 : Residual u256 [288,336] := ⟨by decide +kernel⟩
+def v257 : Leaf u119 288 := ⟨by decide +kernel⟩
+def h258 : Residual u258 [336,384] := ⟨by decide +kernel⟩
+def v259 : Leaf u120 336 := ⟨by decide +kernel⟩
+def v260 : Leaf u121 288 := ⟨by decide +kernel⟩
+def v261 : Leaf u124 336 := ⟨by decide +kernel⟩
+def v262 : Leaf u125 240 := ⟨by decide +kernel⟩
+def h263 : Residual u263 [336] := ⟨by decide +kernel⟩
+
+def v264 : Leaf u127 336 := ⟨by decide +kernel⟩
+def v265 : Leaf u131 193 := ⟨by decide +kernel⟩
+def h266 : Residual u266 [720,768,864,912] := ⟨by decide +kernel⟩
+def h267 : Residual u267 [432] := ⟨by decide +kernel⟩
+def v268 : Leaf u131 432 := ⟨by decide +kernel⟩
+def h269 : Residual u269 [528,576,672,768] := ⟨by decide +kernel⟩
+def h270 : Residual u270 [384,432,528] := ⟨by decide +kernel⟩
+def h271 : Residual u271 [384] := ⟨by decide +kernel⟩
+def h272 : Residual u272 [432,528] := ⟨by decide +kernel⟩
+def v273 : Leaf u133 432 := ⟨by decide +kernel⟩
+def h274 : Residual u274 [336,384,528] := ⟨by decide +kernel⟩
+def v275 : Leaf u134 288 := ⟨by decide +kernel⟩
+
+def v276 : Leaf u134 336 := ⟨by decide +kernel⟩
+def v277 : Leaf u134 384 := ⟨by decide +kernel⟩
+def h278 : Residual u278 [336,337,384,528] := ⟨by decide +kernel⟩
+def v279 : Leaf u135 289 := ⟨by decide +kernel⟩
+def h280 : Residual u280 [384] := ⟨by decide +kernel⟩
+def v281 : Leaf u135 384 := ⟨by decide +kernel⟩
+def v282 : Leaf u136 288 := ⟨by decide +kernel⟩
+def v283 : Leaf u138 336 := ⟨by decide +kernel⟩
+def v284 : Leaf u138 384 := ⟨by decide +kernel⟩
+def v285 : Leaf u147 288 := ⟨by decide +kernel⟩
+def v286 : Leaf u147 336 := ⟨by decide +kernel⟩
+def v287 : Leaf u152 193 := ⟨by decide +kernel⟩
+
+def h288 : Residual u288 [288,289,336,384] := ⟨by decide +kernel⟩
+def v289 : Leaf u152 288 := ⟨by decide +kernel⟩
+def v290 : Leaf u152 289 := ⟨by decide +kernel⟩
+def v291 : Leaf u152 336 := ⟨by decide +kernel⟩
+def v292 : Leaf u156 288 := ⟨by decide +kernel⟩
+def v293 : Leaf u156 336 := ⟨by decide +kernel⟩
+def v294 : Leaf u160 240 := ⟨by decide +kernel⟩
+def v295 : Leaf u160 336 := ⟨by decide +kernel⟩
+def v296 : Leaf u160 384 := ⟨by decide +kernel⟩
+def v297 : Leaf u160 432 := ⟨by decide +kernel⟩
+def v298 : Leaf u161 240 := ⟨by decide +kernel⟩
+def v299 : Leaf u161 336 := ⟨by decide +kernel⟩
+
+def h300 : Residual u300 [336,384,528] := ⟨by decide +kernel⟩
+def v301 : Leaf u162 289 := ⟨by decide +kernel⟩
+def v302 : Leaf u162 336 := ⟨by decide +kernel⟩
+def v303 : Leaf u162 384 := ⟨by decide +kernel⟩
+def v304 : Leaf u165 336 := ⟨by decide +kernel⟩
+def v305 : Leaf u170 288 := ⟨by decide +kernel⟩
+def h306 : Residual u306 [336,384] := ⟨by decide +kernel⟩
+def v307 : Leaf u178 336 := ⟨by decide +kernel⟩
+def v308 : Leaf u180 336 := ⟨by decide +kernel⟩
+def h309 : Residual u309 [288] := ⟨by decide +kernel⟩
+def v310 : Leaf u181 288 := ⟨by decide +kernel⟩
+def v311 : Leaf u186 240 := ⟨by decide +kernel⟩
+
+def h312 : Residual u312 [384,385,433,480,481,528,529,576,577,624,672,720,768] := ⟨by decide +kernel⟩
+def h313 : Residual u313 [384,480,528,576,624] := ⟨by decide +kernel⟩
+def h314 : Residual u314 [433,480,481,528,576] := ⟨by decide +kernel⟩
+def v315 : Leaf u189 385 := ⟨by decide +kernel⟩
+def v316 : Leaf u189 433 := ⟨by decide +kernel⟩
+def h317 : Residual u317 [528] := ⟨by decide +kernel⟩
+def v318 : Leaf u189 528 := ⟨by decide +kernel⟩
+def h319 : Residual u319 [384,480,528,576,624,672] := ⟨by decide +kernel⟩
+def v320 : Leaf u190 289 := ⟨by decide +kernel⟩
+def h321 : Residual u321 [480] := ⟨by decide +kernel⟩
+def v322 : Leaf u190 480 := ⟨by decide +kernel⟩
+def h323 : Residual u323 [432,480,528] := ⟨by decide +kernel⟩
+
+def v324 : Leaf u192 385 := ⟨by decide +kernel⟩
+def v325 : Leaf u192 432 := ⟨by decide +kernel⟩
+def v326 : Leaf u193 384 := ⟨by decide +kernel⟩
+def h327 : Residual u327 [384,480,528,576,624,672] := ⟨by decide +kernel⟩
+def v328 : Leaf u195 289 := ⟨by decide +kernel⟩
+def h329 : Residual u329 [480,528] := ⟨by decide +kernel⟩
+def v330 : Leaf u195 480 := ⟨by decide +kernel⟩
+def v331 : Leaf u196 288 := ⟨by decide +kernel⟩
+def h332 : Residual u332 [432] := ⟨by decide +kernel⟩
+def v333 : Leaf u197 432 := ⟨by decide +kernel⟩
+def v334 : Leaf u199 288 := ⟨by decide +kernel⟩
+def h335 : Residual u335 [384,385,480,528,576] := ⟨by decide +kernel⟩
+
+def h336 : Residual u336 [384] := ⟨by decide +kernel⟩
+def v337 : Leaf u201 384 := ⟨by decide +kernel⟩
+def h338 : Residual u338 [384] := ⟨by decide +kernel⟩
+def h339 : Residual u339 [384] := ⟨by decide +kernel⟩
+def h340 : Residual u340 [2160,2400,2640,2688,2784,2880] := ⟨by decide +kernel⟩
+def h341 : Residual u341 [1056] := ⟨by decide +kernel⟩
+def v342 : Leaf u208 768 := ⟨by decide +kernel⟩
+def v343 : Leaf u208 1056 := ⟨by decide +kernel⟩
+def v344 : Leaf u208 1152 := ⟨by decide +kernel⟩
+def v345 : Leaf u210 720 := ⟨by decide +kernel⟩
+def v346 : Leaf u210 768 := ⟨by decide +kernel⟩
+def v347 : Leaf u210 864 := ⟨by decide +kernel⟩
+
+def v348 : Leaf u214 912 := ⟨by decide +kernel⟩
+def v349 : Leaf u214 1056 := ⟨by decide +kernel⟩
+def v350 : Leaf u214 1344 := ⟨by decide +kernel⟩
+def v351 : Leaf u217 432 := ⟨by decide +kernel⟩
+def v352 : Leaf u218 289 := ⟨by decide +kernel⟩
+def v353 : Leaf u218 528 := ⟨by decide +kernel⟩
+def h354 : Residual u354 [288,336,384,432,576,624] := ⟨by decide +kernel⟩
+def v355 : Leaf u225 193 := ⟨by decide +kernel⟩
+def h356 : Residual u356 [288,336,384,576] := ⟨by decide +kernel⟩
+def v357 : Leaf u225 241 := ⟨by decide +kernel⟩
+def h358 : Residual u358 [336,384] := ⟨by decide +kernel⟩
+def v359 : Leaf u225 336 := ⟨by decide +kernel⟩
+
+def v360 : Leaf u225 384 := ⟨by decide +kernel⟩
+def v361 : Leaf u226 192 := ⟨by decide +kernel⟩
+def h362 : Residual u362 [288,336,337,384] := ⟨by decide +kernel⟩
+def h363 : Residual u363 [288] := ⟨by decide +kernel⟩
+def h364 : Residual u364 [336,384] := ⟨by decide +kernel⟩
+def v365 : Leaf u227 336 := ⟨by decide +kernel⟩
+def h366 : Residual u366 [288,336] := ⟨by decide +kernel⟩
+def v367 : Leaf u228 288 := ⟨by decide +kernel⟩
+def h368 : Residual u368 [336] := ⟨by decide +kernel⟩
+def v369 : Leaf u232 192 := ⟨by decide +kernel⟩
+def v370 : Leaf u233 240 := ⟨by decide +kernel⟩
+def h371 : Residual u371 [288] := ⟨by decide +kernel⟩
+
+def v372 : Leaf u236 288 := ⟨by decide +kernel⟩
+def v373 : Leaf u238 192 := ⟨by decide +kernel⟩
+def v374 : Leaf u238 288 := ⟨by decide +kernel⟩
+def v375 : Leaf u238 336 := ⟨by decide +kernel⟩
+def h376 : Residual u376 [336,384] := ⟨by decide +kernel⟩
+def v377 : Leaf u239 336 := ⟨by decide +kernel⟩
+def v378 : Leaf u244 192 := ⟨by decide +kernel⟩
+def v379 : Leaf u244 240 := ⟨by decide +kernel⟩
+def v380 : Leaf u244 288 := ⟨by decide +kernel⟩
+def h381 : Residual u381 [288,336,384] := ⟨by decide +kernel⟩
+def h382 : Residual u382 [336] := ⟨by decide +kernel⟩
+def v383 : Leaf u245 336 := ⟨by decide +kernel⟩
+
+def v384 : Leaf u246 240 := ⟨by decide +kernel⟩
+def v385 : Leaf u247 288 := ⟨by decide +kernel⟩
+def v386 : Leaf u251 240 := ⟨by decide +kernel⟩
+def v387 : Leaf u252 384 := ⟨by decide +kernel⟩
+def v388 : Leaf u252 432 := ⟨by decide +kernel⟩
+def v389 : Leaf u253 337 := ⟨by decide +kernel⟩
+def h390 : Residual u390 [768,864,912] := ⟨by decide +kernel⟩
+def v391 : Leaf u253 481 := ⟨by decide +kernel⟩
+def v392 : Leaf u253 720 := ⟨by decide +kernel⟩
+def v393 : Leaf u253 768 := ⟨by decide +kernel⟩
+def v394 : Leaf u256 288 := ⟨by decide +kernel⟩
+def v395 : Leaf u256 336 := ⟨by decide +kernel⟩
+
+def h396 : Residual u396 [384,528] := ⟨by decide +kernel⟩
+def v397 : Leaf u258 384 := ⟨by decide +kernel⟩
+def v398 : Leaf u263 336 := ⟨by decide +kernel⟩
+def v399 : Leaf u266 720 := ⟨by decide +kernel⟩
+def v400 : Leaf u266 768 := ⟨by decide +kernel⟩
+def v401 : Leaf u266 864 := ⟨by decide +kernel⟩
+def v402 : Leaf u266 912 := ⟨by decide +kernel⟩
+def v403 : Leaf u267 432 := ⟨by decide +kernel⟩
+def v404 : Leaf u269 528 := ⟨by decide +kernel⟩
+def v405 : Leaf u269 576 := ⟨by decide +kernel⟩
+def v406 : Leaf u269 672 := ⟨by decide +kernel⟩
+def v407 : Leaf u269 768 := ⟨by decide +kernel⟩
+
+def v408 : Leaf u270 384 := ⟨by decide +kernel⟩
+def v409 : Leaf u270 432 := ⟨by decide +kernel⟩
+def v410 : Leaf u270 528 := ⟨by decide +kernel⟩
+def v411 : Leaf u271 384 := ⟨by decide +kernel⟩
+def v412 : Leaf u272 432 := ⟨by decide +kernel⟩
+def v413 : Leaf u272 528 := ⟨by decide +kernel⟩
+def v414 : Leaf u274 336 := ⟨by decide +kernel⟩
+def v415 : Leaf u274 384 := ⟨by decide +kernel⟩
+def v416 : Leaf u274 528 := ⟨by decide +kernel⟩
+def h417 : Residual u417 [384,528] := ⟨by decide +kernel⟩
+def v418 : Leaf u278 337 := ⟨by decide +kernel⟩
+def h419 : Residual u419 [528,576] := ⟨by decide +kernel⟩
+
+def v420 : Leaf u278 528 := ⟨by decide +kernel⟩
+def h421 : Residual u421 [528] := ⟨by decide +kernel⟩
+def h422 : Residual u422 [384] := ⟨by decide +kernel⟩
+def v423 : Leaf u288 289 := ⟨by decide +kernel⟩
+def v424 : Leaf u288 336 := ⟨by decide +kernel⟩
+def v425 : Leaf u288 384 := ⟨by decide +kernel⟩
+def v426 : Leaf u300 336 := ⟨by decide +kernel⟩
+def v427 : Leaf u300 384 := ⟨by decide +kernel⟩
+def v428 : Leaf u300 528 := ⟨by decide +kernel⟩
+def v429 : Leaf u306 336 := ⟨by decide +kernel⟩
+def v430 : Leaf u306 384 := ⟨by decide +kernel⟩
+def v431 : Leaf u309 288 := ⟨by decide +kernel⟩
+
+def h432 : Residual u432 [528,576,624,672,768,816,864,912,960,1008,1056,1104,1200] := ⟨by decide +kernel⟩
+def h433 : Residual u433 [576] := ⟨by decide +kernel⟩
+def v434 : Leaf u312 433 := ⟨by decide +kernel⟩
+def h435 : Residual u435 [528,576,624,672,720,768,816,864,912] := ⟨by decide +kernel⟩
+def v436 : Leaf u312 481 := ⟨by decide +kernel⟩
+def h437 : Residual u437 [576,624,672,720,768,816,864,912] := ⟨by decide +kernel⟩
+def v438 : Leaf u312 529 := ⟨by decide +kernel⟩
+def h439 : Residual u439 [624,672,720,768,816,864] := ⟨by decide +kernel⟩
+def v440 : Leaf u312 577 := ⟨by decide +kernel⟩
+def h441 : Residual u441 [672,720,768] := ⟨by decide +kernel⟩
+def h442 : Residual u442 [720] := ⟨by decide +kernel⟩
+def v443 : Leaf u312 720 := ⟨by decide +kernel⟩
+
+def v444 : Leaf u312 768 := ⟨by decide +kernel⟩
+def h445 : Residual u445 [576] := ⟨by decide +kernel⟩
+def v446 : Leaf u313 480 := ⟨by decide +kernel⟩
+def v447 : Leaf u313 528 := ⟨by decide +kernel⟩
+def v448 : Leaf u313 576 := ⟨by decide +kernel⟩
+def v449 : Leaf u313 624 := ⟨by decide +kernel⟩
+def v450 : Leaf u314 433 := ⟨by decide +kernel⟩
+def h451 : Residual u451 [528,576,624,672] := ⟨by decide +kernel⟩
+def v452 : Leaf u314 481 := ⟨by decide +kernel⟩
+def h453 : Residual u453 [576,624] := ⟨by decide +kernel⟩
+def v454 : Leaf u314 576 := ⟨by decide +kernel⟩
+def v455 : Leaf u317 528 := ⟨by decide +kernel⟩
+
+def h456 : Residual u456 [624] := ⟨by decide +kernel⟩
+def v457 : Leaf u319 480 := ⟨by decide +kernel⟩
+def v458 : Leaf u319 528 := ⟨by decide +kernel⟩
+def v459 : Leaf u319 576 := ⟨by decide +kernel⟩
+def v460 : Leaf u319 624 := ⟨by decide +kernel⟩
+def v461 : Leaf u319 672 := ⟨by decide +kernel⟩
+def v462 : Leaf u321 480 := ⟨by decide +kernel⟩
+def h463 : Residual u463 [480] := ⟨by decide +kernel⟩
+def v464 : Leaf u323 480 := ⟨by decide +kernel⟩
+def v465 : Leaf u323 528 := ⟨by decide +kernel⟩
+def h466 : Residual u466 [672,768,816,864] := ⟨by decide +kernel⟩
+def h467 : Residual u467 [816] := ⟨by decide +kernel⟩
+
+def v468 : Leaf u327 528 := ⟨by decide +kernel⟩
+def v469 : Leaf u327 576 := ⟨by decide +kernel⟩
+def v470 : Leaf u327 624 := ⟨by decide +kernel⟩
+def v471 : Leaf u327 672 := ⟨by decide +kernel⟩
+def v472 : Leaf u329 480 := ⟨by decide +kernel⟩
+def v473 : Leaf u329 528 := ⟨by decide +kernel⟩
+def v474 : Leaf u332 432 := ⟨by decide +kernel⟩
+def h475 : Residual u475 [480,528,576,624,672] := ⟨by decide +kernel⟩
+def v476 : Leaf u335 385 := ⟨by decide +kernel⟩
+def h477 : Residual u477 [528,576] := ⟨by decide +kernel⟩
+def v478 : Leaf u335 528 := ⟨by decide +kernel⟩
+def v479 : Leaf u335 576 := ⟨by decide +kernel⟩
+
+def v480 : Leaf u336 384 := ⟨by decide +kernel⟩
+def v481 : Leaf u338 384 := ⟨by decide +kernel⟩
+def v482 : Leaf u339 384 := ⟨by decide +kernel⟩
+def v483 : Leaf u340 2160 := ⟨by decide +kernel⟩
+def v484 : Leaf u340 2400 := ⟨by decide +kernel⟩
+def v485 : Leaf u340 2640 := ⟨by decide +kernel⟩
+def v486 : Leaf u340 2688 := ⟨by decide +kernel⟩
+def v487 : Leaf u340 2784 := ⟨by decide +kernel⟩
+def v488 : Leaf u340 2880 := ⟨by decide +kernel⟩
+def v489 : Leaf u341 1056 := ⟨by decide +kernel⟩
+def h490 : Residual u490 [1968,2064,2112,2208,2352,2496,2592,2688,2736,2784,2976,3024,3072,3168,3264,3312,3456,3504] := ⟨by decide +kernel⟩
+def h491 : Residual u491 [864,912,1008,1536] := ⟨by decide +kernel⟩
+
+def h492 : Residual u492 [816,864] := ⟨by decide +kernel⟩
+def h493 : Residual u493 [576] := ⟨by decide +kernel⟩
+def v494 : Leaf u354 576 := ⟨by decide +kernel⟩
+def v495 : Leaf u354 624 := ⟨by decide +kernel⟩
+def h496 : Residual u496 [1104,1200,1344,1536] := ⟨by decide +kernel⟩
+def h497 : Residual u497 [624] := ⟨by decide +kernel⟩
+def h498 : Residual u498 [912] := ⟨by decide +kernel⟩
+def v499 : Leaf u356 576 := ⟨by decide +kernel⟩
+def v500 : Leaf u358 336 := ⟨by decide +kernel⟩
+def v501 : Leaf u358 384 := ⟨by decide +kernel⟩
+def h502 : Residual u502 [384,576,624,672,720,816,864] := ⟨by decide +kernel⟩
+def h503 : Residual u503 [384,576,624] := ⟨by decide +kernel⟩
+
+def v504 : Leaf u362 337 := ⟨by decide +kernel⟩
+def h505 : Residual u505 [576] := ⟨by decide +kernel⟩
+def v506 : Leaf u363 288 := ⟨by decide +kernel⟩
+def h507 : Residual u507 [384,432] := ⟨by decide +kernel⟩
+def v508 : Leaf u364 384 := ⟨by decide +kernel⟩
+def v509 : Leaf u366 288 := ⟨by decide +kernel⟩
+def v510 : Leaf u366 336 := ⟨by decide +kernel⟩
+def v511 : Leaf u368 336 := ⟨by decide +kernel⟩
+def v512 : Leaf u371 288 := ⟨by decide +kernel⟩
+def h513 : Residual u513 [624] := ⟨by decide +kernel⟩
+def v514 : Leaf u376 384 := ⟨by decide +kernel⟩
+def v515 : Leaf u381 288 := ⟨by decide +kernel⟩
+
+def v516 : Leaf u381 336 := ⟨by decide +kernel⟩
+def v517 : Leaf u381 384 := ⟨by decide +kernel⟩
+def v518 : Leaf u382 336 := ⟨by decide +kernel⟩
+def h519 : Residual u519 [1632] := ⟨by decide +kernel⟩
+def v520 : Leaf u390 864 := ⟨by decide +kernel⟩
+def v521 : Leaf u390 912 := ⟨by decide +kernel⟩
+def v522 : Leaf u396 384 := ⟨by decide +kernel⟩
+def v523 : Leaf u396 528 := ⟨by decide +kernel⟩
+def v524 : Leaf u417 384 := ⟨by decide +kernel⟩
+def v525 : Leaf u417 528 := ⟨by decide +kernel⟩
+def v526 : Leaf u419 528 := ⟨by decide +kernel⟩
+def v527 : Leaf u419 576 := ⟨by decide +kernel⟩
+
+def v528 : Leaf u421 528 := ⟨by decide +kernel⟩
+def v529 : Leaf u422 384 := ⟨by decide +kernel⟩
+def v530 : Leaf u432 528 := ⟨by decide +kernel⟩
+def h531 : Residual u531 [4128] := ⟨by decide +kernel⟩
+def h532 : Residual u532 [2160,2400,2496,2592,2736] := ⟨by decide +kernel⟩
+def h533 : Residual u533 [1632,1680,1728,1776] := ⟨by decide +kernel⟩
+def h534 : Residual u534 [1344,1392,1488] := ⟨by decide +kernel⟩
+def h535 : Residual u535 [1200,1248,1344] := ⟨by decide +kernel⟩
+def h536 : Residual u536 [1200,1248] := ⟨by decide +kernel⟩
+def h537 : Residual u537 [1056,1104] := ⟨by decide +kernel⟩
+def h538 : Residual u538 [1008,1056] := ⟨by decide +kernel⟩
+def v539 : Leaf u432 1008 := ⟨by decide +kernel⟩
+
+def v540 : Leaf u432 1056 := ⟨by decide +kernel⟩
+def v541 : Leaf u432 1104 := ⟨by decide +kernel⟩
+def v542 : Leaf u432 1200 := ⟨by decide +kernel⟩
+def v543 : Leaf u433 576 := ⟨by decide +kernel⟩
+def h544 : Residual u544 [1344,1392,1488,1536,1632,1728,1776] := ⟨by decide +kernel⟩
+def h545 : Residual u545 [1104,1200,1248,1344] := ⟨by decide +kernel⟩
+def h546 : Residual u546 [960,1008] := ⟨by decide +kernel⟩
+def h547 : Residual u547 [816,864,912] := ⟨by decide +kernel⟩
+def h548 : Residual u548 [816,864] := ⟨by decide +kernel⟩
+def v549 : Leaf u435 768 := ⟨by decide +kernel⟩
+def v550 : Leaf u435 816 := ⟨by decide +kernel⟩
+def v551 : Leaf u435 864 := ⟨by decide +kernel⟩
+
+def v552 : Leaf u435 912 := ⟨by decide +kernel⟩
+def h553 : Residual u553 [1056,1104,1200] := ⟨by decide +kernel⟩
+def h554 : Residual u554 [912,960] := ⟨by decide +kernel⟩
+def h555 : Residual u555 [768,816] := ⟨by decide +kernel⟩
+def h556 : Residual u556 [768] := ⟨by decide +kernel⟩
+def v557 : Leaf u437 768 := ⟨by decide +kernel⟩
+def v558 : Leaf u437 816 := ⟨by decide +kernel⟩
+def v559 : Leaf u437 864 := ⟨by decide +kernel⟩
+def v560 : Leaf u437 912 := ⟨by decide +kernel⟩
+def h561 : Residual u561 [768,816] := ⟨by decide +kernel⟩
+def h562 : Residual u562 [720] := ⟨by decide +kernel⟩
+def v563 : Leaf u439 720 := ⟨by decide +kernel⟩
+
+def v564 : Leaf u439 768 := ⟨by decide +kernel⟩
+def v565 : Leaf u439 816 := ⟨by decide +kernel⟩
+def v566 : Leaf u439 864 := ⟨by decide +kernel⟩
+def v567 : Leaf u441 672 := ⟨by decide +kernel⟩
+def v568 : Leaf u441 720 := ⟨by decide +kernel⟩
+def v569 : Leaf u441 768 := ⟨by decide +kernel⟩
+def v570 : Leaf u442 720 := ⟨by decide +kernel⟩
+def v571 : Leaf u445 576 := ⟨by decide +kernel⟩
+def h572 : Residual u572 [624] := ⟨by decide +kernel⟩
+def v573 : Leaf u451 576 := ⟨by decide +kernel⟩
+def v574 : Leaf u451 624 := ⟨by decide +kernel⟩
+def v575 : Leaf u451 672 := ⟨by decide +kernel⟩
+
+def v576 : Leaf u453 576 := ⟨by decide +kernel⟩
+def v577 : Leaf u453 624 := ⟨by decide +kernel⟩
+def v578 : Leaf u456 624 := ⟨by decide +kernel⟩
+def v579 : Leaf u463 480 := ⟨by decide +kernel⟩
+def v580 : Leaf u466 672 := ⟨by decide +kernel⟩
+def v581 : Leaf u466 768 := ⟨by decide +kernel⟩
+def v582 : Leaf u466 816 := ⟨by decide +kernel⟩
+def v583 : Leaf u466 864 := ⟨by decide +kernel⟩
+def v584 : Leaf u467 816 := ⟨by decide +kernel⟩
+def v585 : Leaf u475 480 := ⟨by decide +kernel⟩
+def h586 : Residual u586 [672] := ⟨by decide +kernel⟩
+def v587 : Leaf u475 576 := ⟨by decide +kernel⟩
+
+def v588 : Leaf u475 624 := ⟨by decide +kernel⟩
+def v589 : Leaf u475 672 := ⟨by decide +kernel⟩
+def v590 : Leaf u477 528 := ⟨by decide +kernel⟩
+def v591 : Leaf u477 576 := ⟨by decide +kernel⟩
+def v592 : Leaf u490 1968 := ⟨by decide +kernel⟩
+def v593 : Leaf u490 2064 := ⟨by decide +kernel⟩
+def v594 : Leaf u490 2112 := ⟨by decide +kernel⟩
+def v595 : Leaf u490 2208 := ⟨by decide +kernel⟩
+def v596 : Leaf u490 2352 := ⟨by decide +kernel⟩
+def v597 : Leaf u490 2496 := ⟨by decide +kernel⟩
+def v598 : Leaf u490 2592 := ⟨by decide +kernel⟩
+def v599 : Leaf u490 2688 := ⟨by decide +kernel⟩
+
+def v600 : Leaf u490 2736 := ⟨by decide +kernel⟩
+def v601 : Leaf u490 2784 := ⟨by decide +kernel⟩
+def v602 : Leaf u490 2976 := ⟨by decide +kernel⟩
+def v603 : Leaf u490 3024 := ⟨by decide +kernel⟩
+def v604 : Leaf u490 3072 := ⟨by decide +kernel⟩
+def v605 : Leaf u490 3168 := ⟨by decide +kernel⟩
+def v606 : Leaf u490 3264 := ⟨by decide +kernel⟩
+def v607 : Leaf u490 3312 := ⟨by decide +kernel⟩
+def v608 : Leaf u490 3456 := ⟨by decide +kernel⟩
+def v609 : Leaf u490 3504 := ⟨by decide +kernel⟩
+def v610 : Leaf u491 864 := ⟨by decide +kernel⟩
+def v611 : Leaf u491 912 := ⟨by decide +kernel⟩
+
+def v612 : Leaf u491 1008 := ⟨by decide +kernel⟩
+def v613 : Leaf u491 1536 := ⟨by decide +kernel⟩
+def v614 : Leaf u492 816 := ⟨by decide +kernel⟩
+def v615 : Leaf u492 864 := ⟨by decide +kernel⟩
+def v616 : Leaf u493 576 := ⟨by decide +kernel⟩
+def v617 : Leaf u496 1104 := ⟨by decide +kernel⟩
+def v618 : Leaf u496 1200 := ⟨by decide +kernel⟩
+def v619 : Leaf u496 1344 := ⟨by decide +kernel⟩
+def v620 : Leaf u496 1536 := ⟨by decide +kernel⟩
+def v621 : Leaf u497 624 := ⟨by decide +kernel⟩
+def v622 : Leaf u498 912 := ⟨by decide +kernel⟩
+def h623 : Residual u623 [4416] := ⟨by decide +kernel⟩
+
+def h624 : Residual u624 [912] := ⟨by decide +kernel⟩
+def v625 : Leaf u502 624 := ⟨by decide +kernel⟩
+def v626 : Leaf u502 672 := ⟨by decide +kernel⟩
+def v627 : Leaf u502 720 := ⟨by decide +kernel⟩
+def v628 : Leaf u502 816 := ⟨by decide +kernel⟩
+def v629 : Leaf u502 864 := ⟨by decide +kernel⟩
+def h630 : Residual u630 [1152] := ⟨by decide +kernel⟩
+def v631 : Leaf u503 576 := ⟨by decide +kernel⟩
+def v632 : Leaf u503 624 := ⟨by decide +kernel⟩
+def v633 : Leaf u505 576 := ⟨by decide +kernel⟩
+def v634 : Leaf u507 384 := ⟨by decide +kernel⟩
+def v635 : Leaf u507 432 := ⟨by decide +kernel⟩
+
+def v636 : Leaf u513 624 := ⟨by decide +kernel⟩
+def v637 : Leaf u519 1632 := ⟨by decide +kernel⟩
+def v638 : Leaf u531 4128 := ⟨by decide +kernel⟩
+def v639 : Leaf u532 2160 := ⟨by decide +kernel⟩
+def v640 : Leaf u532 2400 := ⟨by decide +kernel⟩
+def v641 : Leaf u532 2496 := ⟨by decide +kernel⟩
+def v642 : Leaf u532 2592 := ⟨by decide +kernel⟩
+def v643 : Leaf u532 2736 := ⟨by decide +kernel⟩
+def v644 : Leaf u533 1632 := ⟨by decide +kernel⟩
+def v645 : Leaf u533 1680 := ⟨by decide +kernel⟩
+def v646 : Leaf u533 1728 := ⟨by decide +kernel⟩
+def v647 : Leaf u533 1776 := ⟨by decide +kernel⟩
+
+def v648 : Leaf u534 1344 := ⟨by decide +kernel⟩
+def v649 : Leaf u534 1392 := ⟨by decide +kernel⟩
+def v650 : Leaf u534 1488 := ⟨by decide +kernel⟩
+def v651 : Leaf u535 1200 := ⟨by decide +kernel⟩
+def v652 : Leaf u535 1248 := ⟨by decide +kernel⟩
+def v653 : Leaf u535 1344 := ⟨by decide +kernel⟩
+def v654 : Leaf u536 1200 := ⟨by decide +kernel⟩
+def v655 : Leaf u536 1248 := ⟨by decide +kernel⟩
+def v656 : Leaf u537 1056 := ⟨by decide +kernel⟩
+def v657 : Leaf u537 1104 := ⟨by decide +kernel⟩
+def v658 : Leaf u538 1008 := ⟨by decide +kernel⟩
+def v659 : Leaf u538 1056 := ⟨by decide +kernel⟩
+
+def v660 : Leaf u544 1344 := ⟨by decide +kernel⟩
+def v661 : Leaf u544 1392 := ⟨by decide +kernel⟩
+def v662 : Leaf u544 1488 := ⟨by decide +kernel⟩
+def v663 : Leaf u544 1536 := ⟨by decide +kernel⟩
+def v664 : Leaf u544 1632 := ⟨by decide +kernel⟩
+def v665 : Leaf u544 1728 := ⟨by decide +kernel⟩
+def v666 : Leaf u544 1776 := ⟨by decide +kernel⟩
+def v667 : Leaf u545 1104 := ⟨by decide +kernel⟩
+def v668 : Leaf u545 1200 := ⟨by decide +kernel⟩
+def v669 : Leaf u545 1248 := ⟨by decide +kernel⟩
+def v670 : Leaf u545 1344 := ⟨by decide +kernel⟩
+def v671 : Leaf u546 960 := ⟨by decide +kernel⟩
+
+def v672 : Leaf u546 1008 := ⟨by decide +kernel⟩
+def v673 : Leaf u547 816 := ⟨by decide +kernel⟩
+def v674 : Leaf u547 864 := ⟨by decide +kernel⟩
+def v675 : Leaf u547 912 := ⟨by decide +kernel⟩
+def v676 : Leaf u548 816 := ⟨by decide +kernel⟩
+def v677 : Leaf u548 864 := ⟨by decide +kernel⟩
+def v678 : Leaf u553 1056 := ⟨by decide +kernel⟩
+def v679 : Leaf u553 1104 := ⟨by decide +kernel⟩
+def v680 : Leaf u553 1200 := ⟨by decide +kernel⟩
+def v681 : Leaf u554 912 := ⟨by decide +kernel⟩
+def v682 : Leaf u554 960 := ⟨by decide +kernel⟩
+def v683 : Leaf u555 768 := ⟨by decide +kernel⟩
+
+def v684 : Leaf u555 816 := ⟨by decide +kernel⟩
+def v685 : Leaf u556 768 := ⟨by decide +kernel⟩
+def v686 : Leaf u561 768 := ⟨by decide +kernel⟩
+def v687 : Leaf u561 816 := ⟨by decide +kernel⟩
+def v688 : Leaf u562 720 := ⟨by decide +kernel⟩
+def v689 : Leaf u572 624 := ⟨by decide +kernel⟩
+def v690 : Leaf u586 672 := ⟨by decide +kernel⟩
+def v691 : Leaf u623 4416 := ⟨by decide +kernel⟩
+def v692 : Leaf u624 912 := ⟨by decide +kernel⟩
+def v693 : Leaf u630 1152 := ⟨by decide +kernel⟩
+
+theorem v630 : Good u630 :=
+  joinKeys u630 [1152] h630.down
+    [⟨1152,v693.down⟩] rfl
+theorem v624 : Good u624 :=
+  joinKeys u624 [912] h624.down
+    [⟨912,v692.down⟩] rfl
+theorem v623 : Good u623 :=
+  joinKeys u623 [4416] h623.down
+    [⟨4416,v691.down⟩] rfl
+theorem v586 : Good u586 :=
+  joinKeys u586 [672] h586.down
+    [⟨672,v690.down⟩] rfl
+theorem v572 : Good u572 :=
+  joinKeys u572 [624] h572.down
+    [⟨624,v689.down⟩] rfl
+theorem v562 : Good u562 :=
+  joinKeys u562 [720] h562.down
+    [⟨720,v688.down⟩] rfl
+theorem v561 : Good u561 :=
+  joinKeys u561 [768,816] h561.down
+    [⟨768,v686.down⟩,⟨816,v687.down⟩] rfl
+theorem v556 : Good u556 :=
+  joinKeys u556 [768] h556.down
+    [⟨768,v685.down⟩] rfl
+theorem v555 : Good u555 :=
+  joinKeys u555 [768,816] h555.down
+    [⟨768,v683.down⟩,⟨816,v684.down⟩] rfl
+theorem v554 : Good u554 :=
+  joinKeys u554 [912,960] h554.down
+    [⟨912,v681.down⟩,⟨960,v682.down⟩] rfl
+theorem v553 : Good u553 :=
+  joinKeys u553 [1056,1104,1200] h553.down
+    [⟨1056,v678.down⟩,⟨1104,v679.down⟩,⟨1200,v680.down⟩] rfl
+theorem v548 : Good u548 :=
+  joinKeys u548 [816,864] h548.down
+    [⟨816,v676.down⟩,⟨864,v677.down⟩] rfl
+theorem v547 : Good u547 :=
+  joinKeys u547 [816,864,912] h547.down
+    [⟨816,v673.down⟩,⟨864,v674.down⟩,⟨912,v675.down⟩] rfl
+theorem v546 : Good u546 :=
+  joinKeys u546 [960,1008] h546.down
+    [⟨960,v671.down⟩,⟨1008,v672.down⟩] rfl
+theorem v545 : Good u545 :=
+  joinKeys u545 [1104,1200,1248,1344] h545.down
+    [⟨1104,v667.down⟩,⟨1200,v668.down⟩,⟨1248,v669.down⟩,⟨1344,v670.down⟩] rfl
+theorem v544 : Good u544 :=
+  joinKeys u544 [1344,1392,1488,1536,1632,1728,1776] h544.down
+    [⟨1344,v660.down⟩,⟨1392,v661.down⟩,⟨1488,v662.down⟩,⟨1536,v663.down⟩,⟨1632,v664.down⟩,⟨1728,v665.down⟩,⟨1776,v666.down⟩] rfl
+theorem v538 : Good u538 :=
+  joinKeys u538 [1008,1056] h538.down
+    [⟨1008,v658.down⟩,⟨1056,v659.down⟩] rfl
+theorem v537 : Good u537 :=
+  joinKeys u537 [1056,1104] h537.down
+    [⟨1056,v656.down⟩,⟨1104,v657.down⟩] rfl
+theorem v536 : Good u536 :=
+  joinKeys u536 [1200,1248] h536.down
+    [⟨1200,v654.down⟩,⟨1248,v655.down⟩] rfl
+theorem v535 : Good u535 :=
+  joinKeys u535 [1200,1248,1344] h535.down
+    [⟨1200,v651.down⟩,⟨1248,v652.down⟩,⟨1344,v653.down⟩] rfl
+theorem v534 : Good u534 :=
+  joinKeys u534 [1344,1392,1488] h534.down
+    [⟨1344,v648.down⟩,⟨1392,v649.down⟩,⟨1488,v650.down⟩] rfl
+theorem v533 : Good u533 :=
+  joinKeys u533 [1632,1680,1728,1776] h533.down
+    [⟨1632,v644.down⟩,⟨1680,v645.down⟩,⟨1728,v646.down⟩,⟨1776,v647.down⟩] rfl
+theorem v532 : Good u532 :=
+  joinKeys u532 [2160,2400,2496,2592,2736] h532.down
+    [⟨2160,v639.down⟩,⟨2400,v640.down⟩,⟨2496,v641.down⟩,⟨2592,v642.down⟩,⟨2736,v643.down⟩] rfl
+theorem v531 : Good u531 :=
+  joinKeys u531 [4128] h531.down
+    [⟨4128,v638.down⟩] rfl
+theorem v519 : Good u519 :=
+  joinKeys u519 [1632] h519.down
+    [⟨1632,v637.down⟩] rfl
+theorem v513 : Good u513 :=
+  joinKeys u513 [624] h513.down
+    [⟨624,v636.down⟩] rfl
+theorem v507 : Good u507 :=
+  joinKeys u507 [384,432] h507.down
+    [⟨384,v634.down⟩,⟨432,v635.down⟩] rfl
+theorem v505 : Good u505 :=
+  joinKeys u505 [576] h505.down
+    [⟨576,v633.down⟩] rfl
+theorem v503 : Good u503 :=
+  joinKeys u503 [384,576,624] h503.down
+    [⟨384,v630⟩,⟨576,v631.down⟩,⟨624,v632.down⟩] rfl
+theorem v502 : Good u502 :=
+  joinKeys u502 [384,576,624,672,720,816,864] h502.down
+    [⟨384,v623⟩,⟨576,v624⟩,⟨624,v625.down⟩,⟨672,v626.down⟩,⟨720,v627.down⟩,⟨816,v628.down⟩,⟨864,v629.down⟩] rfl
+theorem v498 : Good u498 :=
+  joinKeys u498 [912] h498.down
+    [⟨912,v622.down⟩] rfl
+theorem v497 : Good u497 :=
+  joinKeys u497 [624] h497.down
+    [⟨624,v621.down⟩] rfl
+theorem v496 : Good u496 :=
+  joinKeys u496 [1104,1200,1344,1536] h496.down
+    [⟨1104,v617.down⟩,⟨1200,v618.down⟩,⟨1344,v619.down⟩,⟨1536,v620.down⟩] rfl
+theorem v493 : Good u493 :=
+  joinKeys u493 [576] h493.down
+    [⟨576,v616.down⟩] rfl
+theorem v492 : Good u492 :=
+  joinKeys u492 [816,864] h492.down
+    [⟨816,v614.down⟩,⟨864,v615.down⟩] rfl
+theorem v491 : Good u491 :=
+  joinKeys u491 [864,912,1008,1536] h491.down
+    [⟨864,v610.down⟩,⟨912,v611.down⟩,⟨1008,v612.down⟩,⟨1536,v613.down⟩] rfl
+theorem v490 : Good u490 :=
+  joinKeys u490 [1968,2064,2112,2208,2352,2496,2592,2688,2736,2784,2976,3024,3072,3168,3264,3312,3456,3504] h490.down
+    [⟨1968,v592.down⟩,⟨2064,v593.down⟩,⟨2112,v594.down⟩,⟨2208,v595.down⟩,⟨2352,v596.down⟩,⟨2496,v597.down⟩,⟨2592,v598.down⟩,⟨2688,v599.down⟩,⟨2736,v600.down⟩,⟨2784,v601.down⟩,⟨2976,v602.down⟩,⟨3024,v603.down⟩,⟨3072,v604.down⟩,⟨3168,v605.down⟩,⟨3264,v606.down⟩,⟨3312,v607.down⟩,⟨3456,v608.down⟩,⟨3504,v609.down⟩] rfl
+theorem v477 : Good u477 :=
+  joinKeys u477 [528,576] h477.down
+    [⟨528,v590.down⟩,⟨576,v591.down⟩] rfl
+theorem v475 : Good u475 :=
+  joinKeys u475 [480,528,576,624,672] h475.down
+    [⟨480,v585.down⟩,⟨528,v586⟩,⟨576,v587.down⟩,⟨624,v588.down⟩,⟨672,v589.down⟩] rfl
+theorem v467 : Good u467 :=
+  joinKeys u467 [816] h467.down
+    [⟨816,v584.down⟩] rfl
+theorem v466 : Good u466 :=
+  joinKeys u466 [672,768,816,864] h466.down
+    [⟨672,v580.down⟩,⟨768,v581.down⟩,⟨816,v582.down⟩,⟨864,v583.down⟩] rfl
+theorem v463 : Good u463 :=
+  joinKeys u463 [480] h463.down
+    [⟨480,v579.down⟩] rfl
+theorem v456 : Good u456 :=
+  joinKeys u456 [624] h456.down
+    [⟨624,v578.down⟩] rfl
+theorem v453 : Good u453 :=
+  joinKeys u453 [576,624] h453.down
+    [⟨576,v576.down⟩,⟨624,v577.down⟩] rfl
+theorem v451 : Good u451 :=
+  joinKeys u451 [528,576,624,672] h451.down
+    [⟨528,v572⟩,⟨576,v573.down⟩,⟨624,v574.down⟩,⟨672,v575.down⟩] rfl
+theorem v445 : Good u445 :=
+  joinKeys u445 [576] h445.down
+    [⟨576,v571.down⟩] rfl
+theorem v442 : Good u442 :=
+  joinKeys u442 [720] h442.down
+    [⟨720,v570.down⟩] rfl
+theorem v441 : Good u441 :=
+  joinKeys u441 [672,720,768] h441.down
+    [⟨672,v567.down⟩,⟨720,v568.down⟩,⟨768,v569.down⟩] rfl
+theorem v439 : Good u439 :=
+  joinKeys u439 [624,672,720,768,816,864] h439.down
+    [⟨624,v561⟩,⟨672,v562⟩,⟨720,v563.down⟩,⟨768,v564.down⟩,⟨816,v565.down⟩,⟨864,v566.down⟩] rfl
+theorem v437 : Good u437 :=
+  joinKeys u437 [576,624,672,720,768,816,864,912] h437.down
+    [⟨576,v553⟩,⟨624,v554⟩,⟨672,v555⟩,⟨720,v556⟩,⟨768,v557.down⟩,⟨816,v558.down⟩,⟨864,v559.down⟩,⟨912,v560.down⟩] rfl
+theorem v435 : Good u435 :=
+  joinKeys u435 [528,576,624,672,720,768,816,864,912] h435.down
+    [⟨528,v544⟩,⟨576,v545⟩,⟨624,v546⟩,⟨672,v547⟩,⟨720,v548⟩,⟨768,v549.down⟩,⟨816,v550.down⟩,⟨864,v551.down⟩,⟨912,v552.down⟩] rfl
+theorem v433 : Good u433 :=
+  joinKeys u433 [576] h433.down
+    [⟨576,v543.down⟩] rfl
+theorem v432 : Good u432 :=
+  joinKeys u432 [528,576,624,672,768,816,864,912,960,1008,1056,1104,1200] h432.down
+    [⟨528,v530.down⟩,⟨576,v531⟩,⟨624,v532⟩,⟨672,v533⟩,⟨768,v534⟩,⟨816,v535⟩,⟨864,v536⟩,⟨912,v537⟩,⟨960,v538⟩,⟨1008,v539.down⟩,⟨1056,v540.down⟩,⟨1104,v541.down⟩,⟨1200,v542.down⟩] rfl
+theorem v422 : Good u422 :=
+  joinKeys u422 [384] h422.down
+    [⟨384,v529.down⟩] rfl
+theorem v421 : Good u421 :=
+  joinKeys u421 [528] h421.down
+    [⟨528,v528.down⟩] rfl
+theorem v419 : Good u419 :=
+  joinKeys u419 [528,576] h419.down
+    [⟨528,v526.down⟩,⟨576,v527.down⟩] rfl
+theorem v417 : Good u417 :=
+  joinKeys u417 [384,528] h417.down
+    [⟨384,v524.down⟩,⟨528,v525.down⟩] rfl
+theorem v396 : Good u396 :=
+  joinKeys u396 [384,528] h396.down
+    [⟨384,v522.down⟩,⟨528,v523.down⟩] rfl
+theorem v390 : Good u390 :=
+  joinKeys u390 [768,864,912] h390.down
+    [⟨768,v519⟩,⟨864,v520.down⟩,⟨912,v521.down⟩] rfl
+theorem v382 : Good u382 :=
+  joinKeys u382 [336] h382.down
+    [⟨336,v518.down⟩] rfl
+theorem v381 : Good u381 :=
+  joinKeys u381 [288,336,384] h381.down
+    [⟨288,v515.down⟩,⟨336,v516.down⟩,⟨384,v517.down⟩] rfl
+theorem v376 : Good u376 :=
+  joinKeys u376 [336,384] h376.down
+    [⟨336,v513⟩,⟨384,v514.down⟩] rfl
+theorem v371 : Good u371 :=
+  joinKeys u371 [288] h371.down
+    [⟨288,v512.down⟩] rfl
+theorem v368 : Good u368 :=
+  joinKeys u368 [336] h368.down
+    [⟨336,v511.down⟩] rfl
+theorem v366 : Good u366 :=
+  joinKeys u366 [288,336] h366.down
+    [⟨288,v509.down⟩,⟨336,v510.down⟩] rfl
+theorem v364 : Good u364 :=
+  joinKeys u364 [336,384] h364.down
+    [⟨336,v507⟩,⟨384,v508.down⟩] rfl
+theorem v363 : Good u363 :=
+  joinKeys u363 [288] h363.down
+    [⟨288,v506.down⟩] rfl
+theorem v362 : Good u362 :=
+  joinKeys u362 [288,336,337,384] h362.down
+    [⟨288,v502⟩,⟨336,v503⟩,⟨337,v504.down⟩,⟨384,v505⟩] rfl
+theorem v358 : Good u358 :=
+  joinKeys u358 [336,384] h358.down
+    [⟨336,v500.down⟩,⟨384,v501.down⟩] rfl
+theorem v356 : Good u356 :=
+  joinKeys u356 [288,336,384,576] h356.down
+    [⟨288,v496⟩,⟨336,v497⟩,⟨384,v498⟩,⟨576,v499.down⟩] rfl
+theorem v354 : Good u354 :=
+  joinKeys u354 [288,336,384,432,576,624] h354.down
+    [⟨288,v490⟩,⟨336,v491⟩,⟨384,v492⟩,⟨432,v493⟩,⟨576,v494.down⟩,⟨624,v495.down⟩] rfl
+theorem v341 : Good u341 :=
+  joinKeys u341 [1056] h341.down
+    [⟨1056,v489.down⟩] rfl
+theorem v340 : Good u340 :=
+  joinKeys u340 [2160,2400,2640,2688,2784,2880] h340.down
+    [⟨2160,v483.down⟩,⟨2400,v484.down⟩,⟨2640,v485.down⟩,⟨2688,v486.down⟩,⟨2784,v487.down⟩,⟨2880,v488.down⟩] rfl
+theorem v339 : Good u339 :=
+  joinKeys u339 [384] h339.down
+    [⟨384,v482.down⟩] rfl
+theorem v338 : Good u338 :=
+  joinKeys u338 [384] h338.down
+    [⟨384,v481.down⟩] rfl
+theorem v336 : Good u336 :=
+  joinKeys u336 [384] h336.down
+    [⟨384,v480.down⟩] rfl
+theorem v335 : Good u335 :=
+  joinKeys u335 [384,385,480,528,576] h335.down
+    [⟨384,v475⟩,⟨385,v476.down⟩,⟨480,v477⟩,⟨528,v478.down⟩,⟨576,v479.down⟩] rfl
+theorem v332 : Good u332 :=
+  joinKeys u332 [432] h332.down
+    [⟨432,v474.down⟩] rfl
+theorem v329 : Good u329 :=
+  joinKeys u329 [480,528] h329.down
+    [⟨480,v472.down⟩,⟨528,v473.down⟩] rfl
+theorem v327 : Good u327 :=
+  joinKeys u327 [384,480,528,576,624,672] h327.down
+    [⟨384,v466⟩,⟨480,v467⟩,⟨528,v468.down⟩,⟨576,v469.down⟩,⟨624,v470.down⟩,⟨672,v471.down⟩] rfl
+theorem v323 : Good u323 :=
+  joinKeys u323 [432,480,528] h323.down
+    [⟨432,v463⟩,⟨480,v464.down⟩,⟨528,v465.down⟩] rfl
+theorem v321 : Good u321 :=
+  joinKeys u321 [480] h321.down
+    [⟨480,v462.down⟩] rfl
+theorem v319 : Good u319 :=
+  joinKeys u319 [384,480,528,576,624,672] h319.down
+    [⟨384,v456⟩,⟨480,v457.down⟩,⟨528,v458.down⟩,⟨576,v459.down⟩,⟨624,v460.down⟩,⟨672,v461.down⟩] rfl
+theorem v317 : Good u317 :=
+  joinKeys u317 [528] h317.down
+    [⟨528,v455.down⟩] rfl
+theorem v314 : Good u314 :=
+  joinKeys u314 [433,480,481,528,576] h314.down
+    [⟨433,v450.down⟩,⟨480,v451⟩,⟨481,v452.down⟩,⟨528,v453⟩,⟨576,v454.down⟩] rfl
+theorem v313 : Good u313 :=
+  joinKeys u313 [384,480,528,576,624] h313.down
+    [⟨384,v445⟩,⟨480,v446.down⟩,⟨528,v447.down⟩,⟨576,v448.down⟩,⟨624,v449.down⟩] rfl
+theorem v312 : Good u312 :=
+  joinKeys u312 [384,385,433,480,481,528,529,576,577,624,672,720,768] h312.down
+    [⟨384,v432⟩,⟨385,v433⟩,⟨433,v434.down⟩,⟨480,v435⟩,⟨481,v436.down⟩,⟨528,v437⟩,⟨529,v438.down⟩,⟨576,v439⟩,⟨577,v440.down⟩,⟨624,v441⟩,⟨672,v442⟩,⟨720,v443.down⟩,⟨768,v444.down⟩] rfl
+theorem v309 : Good u309 :=
+  joinKeys u309 [288] h309.down
+    [⟨288,v431.down⟩] rfl
+theorem v306 : Good u306 :=
+  joinKeys u306 [336,384] h306.down
+    [⟨336,v429.down⟩,⟨384,v430.down⟩] rfl
+theorem v300 : Good u300 :=
+  joinKeys u300 [336,384,528] h300.down
+    [⟨336,v426.down⟩,⟨384,v427.down⟩,⟨528,v428.down⟩] rfl
+theorem v288 : Good u288 :=
+  joinKeys u288 [288,289,336,384] h288.down
+    [⟨288,v422⟩,⟨289,v423.down⟩,⟨336,v424.down⟩,⟨384,v425.down⟩] rfl
+theorem v280 : Good u280 :=
+  joinKeys u280 [384] h280.down
+    [⟨384,v421⟩] rfl
+theorem v278 : Good u278 :=
+  joinKeys u278 [336,337,384,528] h278.down
+    [⟨336,v417⟩,⟨337,v418.down⟩,⟨384,v419⟩,⟨528,v420.down⟩] rfl
+theorem v274 : Good u274 :=
+  joinKeys u274 [336,384,528] h274.down
+    [⟨336,v414.down⟩,⟨384,v415.down⟩,⟨528,v416.down⟩] rfl
+theorem v272 : Good u272 :=
+  joinKeys u272 [432,528] h272.down
+    [⟨432,v412.down⟩,⟨528,v413.down⟩] rfl
+theorem v271 : Good u271 :=
+  joinKeys u271 [384] h271.down
+    [⟨384,v411.down⟩] rfl
+theorem v270 : Good u270 :=
+  joinKeys u270 [384,432,528] h270.down
+    [⟨384,v408.down⟩,⟨432,v409.down⟩,⟨528,v410.down⟩] rfl
+theorem v269 : Good u269 :=
+  joinKeys u269 [528,576,672,768] h269.down
+    [⟨528,v404.down⟩,⟨576,v405.down⟩,⟨672,v406.down⟩,⟨768,v407.down⟩] rfl
+theorem v267 : Good u267 :=
+  joinKeys u267 [432] h267.down
+    [⟨432,v403.down⟩] rfl
+theorem v266 : Good u266 :=
+  joinKeys u266 [720,768,864,912] h266.down
+    [⟨720,v399.down⟩,⟨768,v400.down⟩,⟨864,v401.down⟩,⟨912,v402.down⟩] rfl
+theorem v263 : Good u263 :=
+  joinKeys u263 [336] h263.down
+    [⟨336,v398.down⟩] rfl
+theorem v258 : Good u258 :=
+  joinKeys u258 [336,384] h258.down
+    [⟨336,v396⟩,⟨384,v397.down⟩] rfl
+theorem v256 : Good u256 :=
+  joinKeys u256 [288,336] h256.down
+    [⟨288,v394.down⟩,⟨336,v395.down⟩] rfl
+theorem v253 : Good u253 :=
+  joinKeys u253 [337,384,481,720,768] h253.down
+    [⟨337,v389.down⟩,⟨384,v390⟩,⟨481,v391.down⟩,⟨720,v392.down⟩,⟨768,v393.down⟩] rfl
+theorem v252 : Good u252 :=
+  joinKeys u252 [384,432] h252.down
+    [⟨384,v387.down⟩,⟨432,v388.down⟩] rfl
+theorem v251 : Good u251 :=
+  joinKeys u251 [240] h251.down
+    [⟨240,v386.down⟩] rfl
+theorem v247 : Good u247 :=
+  joinKeys u247 [288] h247.down
+    [⟨288,v385.down⟩] rfl
+theorem v246 : Good u246 :=
+  joinKeys u246 [240] h246.down
+    [⟨240,v384.down⟩] rfl
+theorem v245 : Good u245 :=
+  joinKeys u245 [240,288,336] h245.down
+    [⟨240,v381⟩,⟨288,v382⟩,⟨336,v383.down⟩] rfl
+theorem v244 : Good u244 :=
+  joinKeys u244 [192,240,288] h244.down
+    [⟨192,v378.down⟩,⟨240,v379.down⟩,⟨288,v380.down⟩] rfl
+theorem v239 : Good u239 :=
+  joinKeys u239 [288,336] h239.down
+    [⟨288,v376⟩,⟨336,v377.down⟩] rfl
+theorem v238 : Good u238 :=
+  joinKeys u238 [192,288,336] h238.down
+    [⟨192,v373.down⟩,⟨288,v374.down⟩,⟨336,v375.down⟩] rfl
+theorem v236 : Good u236 :=
+  joinKeys u236 [240,288] h236.down
+    [⟨240,v371⟩,⟨288,v372.down⟩] rfl
+theorem v233 : Good u233 :=
+  joinKeys u233 [240] h233.down
+    [⟨240,v370.down⟩] rfl
+theorem v232 : Good u232 :=
+  joinKeys u232 [192] h232.down
+    [⟨192,v369.down⟩] rfl
+theorem v230 : Good u230 :=
+  joinKeys u230 [288] h230.down
+    [⟨288,v368⟩] rfl
+theorem v228 : Good u228 :=
+  joinKeys u228 [240,288] h228.down
+    [⟨240,v366⟩,⟨288,v367.down⟩] rfl
+theorem v227 : Good u227 :=
+  joinKeys u227 [240,241,288,336] h227.down
+    [⟨240,v362⟩,⟨241,v363⟩,⟨288,v364⟩,⟨336,v365.down⟩] rfl
+theorem v226 : Good u226 :=
+  joinKeys u226 [192] h226.down
+    [⟨192,v361.down⟩] rfl
+theorem v225 : Good u225 :=
+  joinKeys u225 [192,193,240,241,288,336,384] h225.down
+    [⟨192,v354⟩,⟨193,v355.down⟩,⟨240,v356⟩,⟨241,v357.down⟩,⟨288,v358⟩,⟨336,v359.down⟩,⟨384,v360.down⟩] rfl
+theorem v218 : Good u218 :=
+  joinKeys u218 [289,528] h218.down
+    [⟨289,v352.down⟩,⟨528,v353.down⟩] rfl
+theorem v217 : Good u217 :=
+  joinKeys u217 [432] h217.down
+    [⟨432,v351.down⟩] rfl
+theorem v214 : Good u214 :=
+  joinKeys u214 [912,1056,1344] h214.down
+    [⟨912,v348.down⟩,⟨1056,v349.down⟩,⟨1344,v350.down⟩] rfl
+theorem v210 : Good u210 :=
+  joinKeys u210 [720,768,864] h210.down
+    [⟨720,v345.down⟩,⟨768,v346.down⟩,⟨864,v347.down⟩] rfl
+theorem v208 : Good u208 :=
+  joinKeys u208 [528,720,768,1056,1152] h208.down
+    [⟨528,v340⟩,⟨720,v341⟩,⟨768,v342.down⟩,⟨1056,v343.down⟩,⟨1152,v344.down⟩] rfl
+theorem v205 : Good u205 :=
+  joinKeys u205 [288] h205.down
+    [⟨288,v339⟩] rfl
+theorem v202 : Good u202 :=
+  joinKeys u202 [288] h202.down
+    [⟨288,v338⟩] rfl
+theorem v201 : Good u201 :=
+  joinKeys u201 [288,289,384] h201.down
+    [⟨288,v335⟩,⟨289,v336⟩,⟨384,v337.down⟩] rfl
+theorem v199 : Good u199 :=
+  joinKeys u199 [288] h199.down
+    [⟨288,v334.down⟩] rfl
+theorem v197 : Good u197 :=
+  joinKeys u197 [384,432] h197.down
+    [⟨384,v332⟩,⟨432,v333.down⟩] rfl
+theorem v196 : Good u196 :=
+  joinKeys u196 [288] h196.down
+    [⟨288,v331.down⟩] rfl
+theorem v195 : Good u195 :=
+  joinKeys u195 [288,289,384,480] h195.down
+    [⟨288,v327⟩,⟨289,v328.down⟩,⟨384,v329⟩,⟨480,v330.down⟩] rfl
+theorem v193 : Good u193 :=
+  joinKeys u193 [384] h193.down
+    [⟨384,v326.down⟩] rfl
+theorem v192 : Good u192 :=
+  joinKeys u192 [384,385,432] h192.down
+    [⟨384,v323⟩,⟨385,v324.down⟩,⟨432,v325.down⟩] rfl
+theorem v190 : Good u190 :=
+  joinKeys u190 [288,289,384,480] h190.down
+    [⟨288,v319⟩,⟨289,v320.down⟩,⟨384,v321⟩,⟨480,v322.down⟩] rfl
+theorem v189 : Good u189 :=
+  joinKeys u189 [288,289,384,385,433,480,528] h189.down
+    [⟨288,v312⟩,⟨289,v313⟩,⟨384,v314⟩,⟨385,v315.down⟩,⟨433,v316.down⟩,⟨480,v317⟩,⟨528,v318.down⟩] rfl
+theorem v186 : Good u186 :=
+  joinKeys u186 [240] h186.down
+    [⟨240,v311.down⟩] rfl
+theorem v181 : Good u181 :=
+  joinKeys u181 [240,288] h181.down
+    [⟨240,v309⟩,⟨288,v310.down⟩] rfl
+theorem v180 : Good u180 :=
+  joinKeys u180 [336] h180.down
+    [⟨336,v308.down⟩] rfl
+theorem v178 : Good u178 :=
+  joinKeys u178 [288,336] h178.down
+    [⟨288,v306⟩,⟨336,v307.down⟩] rfl
+theorem v170 : Good u170 :=
+  joinKeys u170 [288] h170.down
+    [⟨288,v305.down⟩] rfl
+theorem v165 : Good u165 :=
+  joinKeys u165 [336] h165.down
+    [⟨336,v304.down⟩] rfl
+theorem v162 : Good u162 :=
+  joinKeys u162 [288,289,336,384] h162.down
+    [⟨288,v300⟩,⟨289,v301.down⟩,⟨336,v302.down⟩,⟨384,v303.down⟩] rfl
+theorem v161 : Good u161 :=
+  joinKeys u161 [240,336] h161.down
+    [⟨240,v298.down⟩,⟨336,v299.down⟩] rfl
+theorem v160 : Good u160 :=
+  joinKeys u160 [240,336,384,432] h160.down
+    [⟨240,v294.down⟩,⟨336,v295.down⟩,⟨384,v296.down⟩,⟨432,v297.down⟩] rfl
+theorem v156 : Good u156 :=
+  joinKeys u156 [288,336] h156.down
+    [⟨288,v292.down⟩,⟨336,v293.down⟩] rfl
+theorem v152 : Good u152 :=
+  joinKeys u152 [193,240,288,289,336] h152.down
+    [⟨193,v287.down⟩,⟨240,v288⟩,⟨288,v289.down⟩,⟨289,v290.down⟩,⟨336,v291.down⟩] rfl
+theorem v147 : Good u147 :=
+  joinKeys u147 [288,336] h147.down
+    [⟨288,v285.down⟩,⟨336,v286.down⟩] rfl
+theorem v138 : Good u138 :=
+  joinKeys u138 [336,384] h138.down
+    [⟨336,v283.down⟩,⟨384,v284.down⟩] rfl
+theorem v136 : Good u136 :=
+  joinKeys u136 [288] h136.down
+    [⟨288,v282.down⟩] rfl
+theorem v135 : Good u135 :=
+  joinKeys u135 [288,289,336,384] h135.down
+    [⟨288,v278⟩,⟨289,v279.down⟩,⟨336,v280⟩,⟨384,v281.down⟩] rfl
+theorem v134 : Good u134 :=
+  joinKeys u134 [240,288,336,384] h134.down
+    [⟨240,v274⟩,⟨288,v275.down⟩,⟨336,v276.down⟩,⟨384,v277.down⟩] rfl
+theorem v133 : Good u133 :=
+  joinKeys u133 [240,288,336,384,432] h133.down
+    [⟨240,v269⟩,⟨288,v270⟩,⟨336,v271⟩,⟨384,v272⟩,⟨432,v273.down⟩] rfl
+theorem v131 : Good u131 :=
+  joinKeys u131 [193,240,384,432] h131.down
+    [⟨193,v265.down⟩,⟨240,v266⟩,⟨384,v267⟩,⟨432,v268.down⟩] rfl
+theorem v127 : Good u127 :=
+  joinKeys u127 [288,336] h127.down
+    [⟨288,v263⟩,⟨336,v264.down⟩] rfl
+theorem v125 : Good u125 :=
+  joinKeys u125 [240] h125.down
+    [⟨240,v262.down⟩] rfl
+theorem v124 : Good u124 :=
+  joinKeys u124 [336] h124.down
+    [⟨336,v261.down⟩] rfl
+theorem v121 : Good u121 :=
+  joinKeys u121 [288] h121.down
+    [⟨288,v260.down⟩] rfl
+theorem v120 : Good u120 :=
+  joinKeys u120 [288,336] h120.down
+    [⟨288,v258⟩,⟨336,v259.down⟩] rfl
+theorem v119 : Good u119 :=
+  joinKeys u119 [240,288] h119.down
+    [⟨240,v256⟩,⟨288,v257.down⟩] rfl
+theorem v116 : Good u116 :=
+  joinKeys u116 [193,240,337,384] h116.down
+    [⟨193,v252⟩,⟨240,v253⟩,⟨337,v254.down⟩,⟨384,v255.down⟩] rfl
+theorem v110 : Good u110 :=
+  joinKeys u110 [145,192] h110.down
+    [⟨145,v250.down⟩,⟨192,v251⟩] rfl
+theorem v108 : Good u108 :=
+  joinKeys u108 [192] h108.down
+    [⟨192,v249.down⟩] rfl
+theorem v106 : Good u106 :=
+  joinKeys u106 [145,192,193,240,241] h106.down
+    [⟨145,v244⟩,⟨192,v245⟩,⟨193,v246⟩,⟨240,v247⟩,⟨241,v248.down⟩] rfl
+theorem v105 : Good u105 :=
+  joinKeys u105 [192] h105.down
+    [⟨192,v243.down⟩] rfl
+theorem v104 : Good u104 :=
+  joinKeys u104 [192] h104.down
+    [⟨192,v242.down⟩] rfl
+theorem v103 : Good u103 :=
+  joinKeys u103 [145,192,193,288] h103.down
+    [⟨145,v238⟩,⟨192,v239⟩,⟨193,v240.down⟩,⟨288,v241.down⟩] rfl
+theorem v100 : Good u100 :=
+  joinKeys u100 [192,193] h100.down
+    [⟨192,v236⟩,⟨193,v237.down⟩] rfl
+theorem v99 : Good u99 :=
+  joinKeys u99 [192] h99.down
+    [⟨192,v235.down⟩] rfl
+theorem v98 : Good u98 :=
+  joinKeys u98 [145,192,193] h98.down
+    [⟨145,v232⟩,⟨192,v233⟩,⟨193,v234.down⟩] rfl
+theorem v97 : Good u97 :=
+  joinKeys u97 [145,147,192,193,194,240,241] h97.down
+    [⟨145,v225⟩,⟨147,v226⟩,⟨192,v227⟩,⟨193,v228⟩,⟨194,v229.down⟩,⟨240,v230⟩,⟨241,v231.down⟩] rfl
+theorem v95 : Good u95 :=
+  joinKeys u95 [193,240] h95.down
+    [⟨193,v223.down⟩,⟨240,v224.down⟩] rfl
+theorem v93 : Good u93 :=
+  joinKeys u93 [432,528,720] h93.down
+    [⟨432,v220.down⟩,⟨528,v221.down⟩,⟨720,v222.down⟩] rfl
+theorem v90 : Good u90 :=
+  joinKeys u90 [193,240,289] h90.down
+    [⟨193,v217⟩,⟨240,v218⟩,⟨289,v219.down⟩] rfl
+theorem v89 : Good u89 :=
+  joinKeys u89 [144,193,432] h89.down
+    [⟨144,v214⟩,⟨193,v215.down⟩,⟨432,v216.down⟩] rfl
+theorem v88 : Good u88 :=
+  joinKeys u88 [337,432,481,528,625,720,768] h88.down
+    [⟨337,v207.down⟩,⟨432,v208⟩,⟨481,v209.down⟩,⟨528,v210⟩,⟨625,v211.down⟩,⟨720,v212.down⟩,⟨768,v213.down⟩] rfl
+theorem v84 : Good u84 :=
+  joinKeys u84 [240,288] h84.down
+    [⟨240,v205⟩,⟨288,v206.down⟩] rfl
+theorem v83 : Good u83 :=
+  joinKeys u83 [240,241,288,289] h83.down
+    [⟨240,v201⟩,⟨241,v202⟩,⟨288,v203.down⟩,⟨289,v204.down⟩] rfl
+theorem v81 : Good u81 :=
+  joinKeys u81 [240,241] h81.down
+    [⟨240,v199⟩,⟨241,v200.down⟩] rfl
+theorem v80 : Good u80 :=
+  joinKeys u80 [240,241,288,289] h80.down
+    [⟨240,v195⟩,⟨241,v196⟩,⟨288,v197⟩,⟨289,v198.down⟩] rfl
+theorem v79 : Good u79 :=
+  joinKeys u79 [240,241,242,288,289,290] h79.down
+    [⟨240,v189⟩,⟨241,v190⟩,⟨242,v191.down⟩,⟨288,v192⟩,⟨289,v193⟩,⟨290,v194.down⟩] rfl
+theorem v77 : Good u77 :=
+  joinKeys u77 [96,240] h77.down
+    [⟨96,v187.down⟩,⟨240,v188.down⟩] rfl
+theorem v74 : Good u74 :=
+  joinKeys u74 [144] h74.down
+    [⟨144,v186⟩] rfl
+theorem v72 : Good u72 :=
+  joinKeys u72 [96,145,240,288] h72.down
+    [⟨96,v182.down⟩,⟨145,v183.down⟩,⟨240,v184.down⟩,⟨288,v185.down⟩] rfl
+theorem v68 : Good u68 :=
+  joinKeys u68 [144] h68.down
+    [⟨144,v181⟩] rfl
+theorem v65 : Good u65 :=
+  joinKeys u65 [96,145,193,240,241,288] h65.down
+    [⟨96,v175.down⟩,⟨145,v176.down⟩,⟨193,v177.down⟩,⟨240,v178⟩,⟨241,v179.down⟩,⟨288,v180⟩] rfl
+theorem v62 : Good u62 :=
+  joinKeys u62 [193,240] h62.down
+    [⟨193,v173.down⟩,⟨240,v174.down⟩] rfl
+theorem v60 : Good u60 :=
+  joinKeys u60 [193] h60.down
+    [⟨193,v172.down⟩] rfl
+theorem v58 : Good u58 :=
+  joinKeys u58 [240,288] h58.down
+    [⟨240,v170⟩,⟨288,v171.down⟩] rfl
+theorem v57 : Good u57 :=
+  joinKeys u57 [145,193,288] h57.down
+    [⟨145,v167.down⟩,⟨193,v168.down⟩,⟨288,v169.down⟩] rfl
+theorem v56 : Good u56 :=
+  joinKeys u56 [145,193,240,241,242,288,336] h56.down
+    [⟨145,v160⟩,⟨193,v161⟩,⟨240,v162⟩,⟨241,v163.down⟩,⟨242,v164.down⟩,⟨288,v165⟩,⟨336,v166.down⟩] rfl
+theorem v55 : Good u55 :=
+  joinKeys u55 [432] h55.down
+    [⟨432,v159.down⟩] rfl
+theorem v54 : Good u54 :=
+  joinKeys u54 [193] h54.down
+    [⟨193,v158.down⟩] rfl
+theorem v52 : Good u52 :=
+  joinKeys u52 [144] h52.down
+    [⟨144,v157.down⟩] rfl
+theorem v51 : Good u51 :=
+  joinKeys u51 [144] h51.down
+    [⟨144,v156⟩] rfl
+theorem v50 : Good u50 :=
+  joinKeys u50 [144,145,146,240] h50.down
+    [⟨144,v152⟩,⟨145,v153.down⟩,⟨146,v154.down⟩,⟨240,v155.down⟩] rfl
+theorem v49 : Good u49 :=
+  joinKeys u49 [240,288] h49.down
+    [⟨240,v150.down⟩,⟨288,v151.down⟩] rfl
+theorem v48 : Good u48 :=
+  joinKeys u48 [96,193,240,241,288] h48.down
+    [⟨96,v145.down⟩,⟨193,v146.down⟩,⟨240,v147⟩,⟨241,v148.down⟩,⟨288,v149.down⟩] rfl
+theorem v47 : Good u47 :=
+  joinKeys u47 [145,193,288] h47.down
+    [⟨145,v142.down⟩,⟨193,v143.down⟩,⟨288,v144.down⟩] rfl
+theorem v46 : Good u46 :=
+  joinKeys u46 [96,98,145,193,240,241,242,288,289,290,336] h46.down
+    [⟨96,v131⟩,⟨98,v132.down⟩,⟨145,v133⟩,⟨193,v134⟩,⟨240,v135⟩,⟨241,v136⟩,⟨242,v137.down⟩,⟨288,v138⟩,⟨289,v139.down⟩,⟨290,v140.down⟩,⟨336,v141.down⟩] rfl
+theorem v40 : Good u40 :=
+  joinKeys u40 [96,240] h40.down
+    [⟨96,v129.down⟩,⟨240,v130.down⟩] rfl
+theorem v39 : Good u39 :=
+  joinKeys u39 [96,193,240,288] h39.down
+    [⟨96,v125⟩,⟨193,v126.down⟩,⟨240,v127⟩,⟨288,v128.down⟩] rfl
+theorem v38 : Good u38 :=
+  joinKeys u38 [288] h38.down
+    [⟨288,v124⟩] rfl
+theorem v37 : Good u37 :=
+  joinKeys u37 [96,98,99,193,240,241,242,288] h37.down
+    [⟨96,v116⟩,⟨98,v117.down⟩,⟨99,v118.down⟩,⟨193,v119⟩,⟨240,v120⟩,⟨241,v121⟩,⟨242,v122.down⟩,⟨288,v123.down⟩] rfl
+theorem v35 : Good u35 :=
+  joinKeys u35 [193,289,432] h35.down
+    [⟨193,v113.down⟩,⟨289,v114.down⟩,⟨432,v115.down⟩] rfl
+theorem v31 : Good u31 :=
+  joinKeys u31 [144] h31.down
+    [⟨144,v112.down⟩] rfl
+theorem v28 : Good u28 :=
+  joinKeys u28 [96,145] h28.down
+    [⟨96,v110⟩,⟨145,v111.down⟩] rfl
+theorem v27 : Good u27 :=
+  joinKeys u27 [96,98,145,192] h27.down
+    [⟨96,v106⟩,⟨98,v107.down⟩,⟨145,v108⟩,⟨192,v109.down⟩] rfl
+theorem v26 : Good u26 :=
+  joinKeys u26 [96,98,145] h26.down
+    [⟨96,v103⟩,⟨98,v104⟩,⟨145,v105⟩] rfl
+theorem v25 : Good u25 :=
+  joinKeys u25 [96,98,99,145,147,192] h25.down
+    [⟨96,v97⟩,⟨98,v98⟩,⟨99,v99⟩,⟨145,v100⟩,⟨147,v101.down⟩,⟨192,v102.down⟩] rfl
+theorem v24 : Good u24 :=
+  joinKeys u24 [144] h24.down
+    [⟨144,v96.down⟩] rfl
+theorem v23 : Good u23 :=
+  joinKeys u23 [48,97,144] h23.down
+    [⟨48,v93⟩,⟨97,v94.down⟩,⟨144,v95⟩] rfl
+theorem v22 : Good u22 :=
+  joinKeys u22 [48,97,144,193,240] h22.down
+    [⟨48,v88⟩,⟨97,v89⟩,⟨144,v90⟩,⟨193,v91.down⟩,⟨240,v92.down⟩] rfl
+theorem v21 : Good u21 :=
+  joinKeys u21 [144,145,146,147,192,193,194,240,241] h21.down
+    [⟨144,v79⟩,⟨145,v80⟩,⟨146,v81⟩,⟨147,v82.down⟩,⟨192,v83⟩,⟨193,v84⟩,⟨194,v85.down⟩,⟨240,v86.down⟩,⟨241,v87.down⟩] rfl
+theorem v8 : Good u8 :=
+  joinKeys u8 [48] h8.down
+    [⟨48,v78.down⟩] rfl
+theorem v7 : Good u7 :=
+  joinKeys u7 [48] h7.down
+    [⟨48,v77⟩] rfl
+theorem v6 : Good u6 :=
+  joinKeys u6 [48,49,96,97,144] h6.down
+    [⟨48,v72⟩,⟨49,v73.down⟩,⟨96,v74⟩,⟨97,v75.down⟩,⟨144,v76.down⟩] rfl
+theorem v5 : Good u5 :=
+  joinKeys u5 [48,49,50,96,97,98,144] h5.down
+    [⟨48,v65⟩,⟨49,v66.down⟩,⟨50,v67.down⟩,⟨96,v68⟩,⟨97,v69.down⟩,⟨98,v70.down⟩,⟨144,v71.down⟩] rfl
+theorem v4 : Good u4 :=
+  joinKeys u4 [1,48,50,96] h4.down
+    [⟨1,v61.down⟩,⟨48,v62⟩,⟨50,v63.down⟩,⟨96,v64.down⟩] rfl
+theorem v3 : Good u3 :=
+  joinKeys u3 [1,48,49,50,51,144] h3.down
+    [⟨1,v55⟩,⟨48,v56⟩,⟨49,v57⟩,⟨50,v58⟩,⟨51,v59.down⟩,⟨144,v60⟩] rfl
+theorem v2 : Good u2 :=
+  joinKeys u2 [48,49,50,51,96,97,98,99,144] h2.down
+    [⟨48,v46⟩,⟨49,v47⟩,⟨50,v48⟩,⟨51,v49⟩,⟨96,v50⟩,⟨97,v51⟩,⟨98,v52⟩,⟨99,v53.down⟩,⟨144,v54⟩] rfl
+theorem v1 : Good u1 :=
+  joinKeys u1 [1,3,48,49,50,51,52,53,96,97,98] h1.down
+    [⟨1,v35⟩,⟨3,v36.down⟩,⟨48,v37⟩,⟨49,v38⟩,⟨50,v39⟩,⟨51,v40⟩,⟨52,v41.down⟩,⟨53,v42.down⟩,⟨96,v43.down⟩,⟨97,v44.down⟩,⟨98,v45.down⟩] rfl
+theorem v0 : Good u0 :=
+  joinKeys u0 [0,1,3,5,48,49,50,51,52,53,96,97,98,99] h0.down
+    [⟨0,v21⟩,⟨1,v22⟩,⟨3,v23⟩,⟨5,v24⟩,⟨48,v25⟩,⟨49,v26⟩,⟨50,v27⟩,⟨51,v28⟩,⟨52,v29.down⟩,⟨53,v30.down⟩,⟨96,v31⟩,⟨97,v32.down⟩,⟨98,v33.down⟩,⟨99,v34.down⟩] rfl
+
 theorem row1 : root 20000 1 OMA.WeirdEleven.Replay.wide = true := result 1 v0
 theorem row2 : root 20000 2 OMA.WeirdEleven.Replay.wide = true := result 2 v1
 theorem row3 : root 20000 3 OMA.WeirdEleven.Replay.wide = true := result 3 v2
@@ -10171,18 +8355,19 @@ theorem row6 : root 20000 6 OMA.WeirdEleven.Replay.wide = true := result 6 v5
 theorem row7 : root 20000 7 OMA.WeirdEleven.Replay.wide = true := result 7 v6
 theorem row8 : root 20000 8 OMA.WeirdEleven.Replay.wide = true := result 8 v7
 theorem row9 : root 20000 9 OMA.WeirdEleven.Replay.wide = true := result 9 v8
-theorem row10 : root 20000 10 OMA.WeirdEleven.Replay.wide = true := result 10 v9
-theorem row11 : root 20000 11 OMA.WeirdEleven.Replay.wide = true := result 11 v10
-theorem row12 : root 20000 12 OMA.WeirdEleven.Replay.wide = true := result 12 v11
-theorem row13 : root 20000 13 OMA.WeirdEleven.Replay.wide = true := result 13 v12
-theorem row14 : root 20000 14 OMA.WeirdEleven.Replay.wide = true := result 14 v13
-theorem row15 : root 20000 15 OMA.WeirdEleven.Replay.wide = true := result 15 v14
-theorem row16 : root 20000 16 OMA.WeirdEleven.Replay.wide = true := result 16 v15
-theorem row17 : root 20000 17 OMA.WeirdEleven.Replay.wide = true := result 17 v16
-theorem row18 : root 20000 18 OMA.WeirdEleven.Replay.wide = true := result 18 v17
-theorem row19 : root 20000 19 OMA.WeirdEleven.Replay.wide = true := result 19 v18
-theorem row20 : root 20000 20 OMA.WeirdEleven.Replay.wide = true := result 20 v19
-theorem row21 : root 20000 21 OMA.WeirdEleven.Replay.wide = true := result 21 v20
+theorem row10 : root 20000 10 OMA.WeirdEleven.Replay.wide = true := result 10 v9.down
+theorem row11 : root 20000 11 OMA.WeirdEleven.Replay.wide = true := result 11 v10.down
+theorem row12 : root 20000 12 OMA.WeirdEleven.Replay.wide = true := result 12 v11.down
+theorem row13 : root 20000 13 OMA.WeirdEleven.Replay.wide = true := result 13 v12.down
+theorem row14 : root 20000 14 OMA.WeirdEleven.Replay.wide = true := result 14 v13.down
+theorem row15 : root 20000 15 OMA.WeirdEleven.Replay.wide = true := result 15 v14.down
+theorem row16 : root 20000 16 OMA.WeirdEleven.Replay.wide = true := result 16 v15.down
+theorem row17 : root 20000 17 OMA.WeirdEleven.Replay.wide = true := result 17 v16.down
+theorem row18 : root 20000 18 OMA.WeirdEleven.Replay.wide = true := result 18 v17.down
+theorem row19 : root 20000 19 OMA.WeirdEleven.Replay.wide = true := result 19 v18.down
+theorem row20 : root 20000 20 OMA.WeirdEleven.Replay.wide = true := result 20 v19.down
+theorem row21 : root 20000 21 OMA.WeirdEleven.Replay.wide = true := result 21 v20.down
+
 theorem allRows (e : ℕ) (he : 0 < e) (upper : e ≤ 21) :
     root 20000 e OMA.WeirdEleven.Replay.wide = true := by
   interval_cases e
